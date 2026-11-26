@@ -118,7 +118,7 @@ export default function InspectorDock({
   };
 
   return (
-    <Card className="flex flex-col h-[calc(100vh-140px)] min-h-[500px] overflow-hidden">
+    <Card className="flex flex-col h-[460px] lg:h-[calc(100vh-140px)] lg:min-h-[500px] overflow-hidden">
       {/* ── TOP TAB NAVIGATION (shadcn Tabs) ──────────────────────────── */}
       <div className="p-2 border-b border-border bg-muted/30 shrink-0">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">

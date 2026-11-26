@@ -188,9 +188,9 @@ export default function SettingsModal({ isOpen, onClose }) {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs text-zinc-300">Pest Threshold Ratio</Label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Pest Threshold Ratio</Label>
                 <Input
                   type="number"
                   step="0.05"
@@ -198,11 +198,11 @@ export default function SettingsModal({ isOpen, onClose }) {
                   max="1.0"
                   value={pestThreshold}
                   onChange={(e) => setPestThreshold(e.target.value)}
-                  className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
+                  className="tabular-nums"
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs text-zinc-300">Hygiene Threshold Ratio</Label>
+              <div className="space-y-1.5">
+                <Label>Hygiene Threshold Ratio</Label>
                 <Input
                   type="number"
                   step="0.05"
@@ -210,56 +210,54 @@ export default function SettingsModal({ isOpen, onClose }) {
                   max="1.0"
                   value={hygieneThreshold}
                   onChange={(e) => setHygieneThreshold(e.target.value)}
-                  className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
+                  className="tabular-nums"
                 />
               </div>
             </div>
           </div>
 
-          <Separator className="bg-zinc-800" />
+          <Separator />
 
           {/* Section 3: Alerts */}
           <div className="space-y-3">
-            <div className="text-xs font-semibold text-white uppercase tracking-wider">
+            <div className="text-xs font-semibold text-foreground">
               Notification Dispatch
             </div>
 
-            <div className="space-y-1">
-              <Label className="text-xs text-zinc-300">Recipient Email Address</Label>
+            <div className="space-y-1.5">
+              <Label>Recipient Email Address</Label>
               <Input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="manager@hotelkitchen.com"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
               />
             </div>
 
-            <div className="space-y-1">
-              <Label className="text-xs text-zinc-300">Webhook URL (Slack / Teams / Discord)</Label>
+            <div className="space-y-1.5">
+              <Label>Webhook URL (Slack / Teams / Discord)</Label>
               <Input
                 type="url"
                 value={webhook}
                 onChange={(e) => setWebhook(e.target.value)}
                 placeholder="https://hooks.slack.com/services/..."
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
               />
             </div>
           </div>
 
-          <DialogFooter className="pt-2 flex justify-between items-center sm:justify-between">
+          <DialogFooter className="pt-2 flex flex-col-reverse sm:flex-row justify-between items-stretch sm:items-center gap-2 sm:justify-between">
             {savedSuccess ? (
               <span className="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
                 <CheckCircle2 className="h-4 w-4" />
                 Settings updated successfully
               </span>
-            ) : <span />}
+            ) : <span className="hidden sm:inline" />}
 
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={onClose} className="text-zinc-300 border-zinc-800 hover:bg-zinc-900">
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={onClose}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={saving} className="bg-white text-zinc-950 hover:bg-zinc-200">
+              <Button type="submit" size="sm" disabled={saving}>
                 {saving ? 'Saving...' : 'Save Configuration'}
               </Button>
             </div>

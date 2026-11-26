@@ -288,35 +288,32 @@ export default function CentralConnectModal({ isOpen, onClose, onStatusChange })
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <Label className="text-xs text-zinc-300">Hotel Endpoint / Owner ID</Label>
-            <Input
-              value={ownerId}
-              onChange={(event) => setOwnerId(event.target.value)}
-              placeholder="e.g. ritz-carlton or OWN-DEFAULT-SYSTEM"
-              className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
-              required
-            />
-          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label>Hotel Endpoint / Owner ID</Label>
+              <Input
+                value={ownerId}
+                onChange={(event) => setOwnerId(event.target.value)}
+                placeholder="e.g. grand-hotel or OWN-DEFAULT-SYSTEM"
+                required
+              />
+            </div>
 
-          <div className="space-y-1">
-            <Label className="text-xs text-zinc-300">Hotel Name</Label>
+            <div className="space-y-1.5">
+              <Label>Hotel Name</Label>
               <Input
                 value={hotelName}
                 onChange={(event) => setHotelName(event.target.value)}
                 placeholder="Grand Hotel & Suites"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
                 required
               />
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-zinc-300">Kitchen Name</Label>
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label>Kitchen Name</Label>
               <Input
                 value={kitchenName}
                 onChange={(event) => setKitchenName(event.target.value)}
                 placeholder="Main Prep Kitchen"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
                 required
               />
             </div>

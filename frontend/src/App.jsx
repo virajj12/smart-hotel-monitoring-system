@@ -154,7 +154,7 @@ export default function App() {
       />
 
       {/* Main Surveillance Workspace */}
-      <main className="flex-1 max-w-[1740px] w-full mx-auto p-4 flex flex-col">
+      <main className="flex-1 max-w-[1740px] w-full mx-auto p-3 sm:p-4 flex flex-col">
         {/* Slim KPI Strip (Replaces bulky 3-column cards) */}
         <KpiStrip
           stats={stats}

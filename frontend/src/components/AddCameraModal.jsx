@@ -131,13 +131,13 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl max-h-[88vh] overflow-y-auto bg-zinc-950 border-zinc-800 text-zinc-100">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <Video className="h-5 w-5 text-zinc-300" />
-            <DialogTitle className="text-base font-bold text-white">Add CCTV Camera Stream</DialogTitle>
+            <Video className="h-4 w-4 text-muted-foreground" />
+            <DialogTitle>Add CCTV Camera Stream</DialogTitle>
           </div>
-          <DialogDescription className="text-xs text-zinc-400">
+          <DialogDescription>
             Connect an IP camera, mobile webcam, USB device, or video file for continuous monitoring.
           </DialogDescription>
         </DialogHeader>
@@ -145,90 +145,85 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
         <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           {/* Source Type Tabs */}
           <Tabs value={sourceType} onValueChange={(val) => { setSourceType(val); setTestResult(null); }}>
-            <TabsList className="grid w-full grid-cols-4 h-8 bg-zinc-900 border border-zinc-800 p-0.5">
-              <TabsTrigger value="rtsp" className="text-xs py-1 data-[state=active]:bg-white data-[state=active]:text-zinc-950 text-zinc-400 font-medium">RTSP IP Cam</TabsTrigger>
-              <TabsTrigger value="http" className="text-xs py-1 data-[state=active]:bg-white data-[state=active]:text-zinc-950 text-zinc-400 font-medium">HTTP Stream</TabsTrigger>
-              <TabsTrigger value="webcam" className="text-xs py-1 data-[state=active]:bg-white data-[state=active]:text-zinc-950 text-zinc-400 font-medium">USB Webcam</TabsTrigger>
-              <TabsTrigger value="file" className="text-xs py-1 data-[state=active]:bg-white data-[state=active]:text-zinc-950 text-zinc-400 font-medium">Video File</TabsTrigger>
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto sm:h-9 gap-1 sm:gap-0">
+              <TabsTrigger value="rtsp">RTSP IP Cam</TabsTrigger>
+              <TabsTrigger value="http">HTTP Stream</TabsTrigger>
+              <TabsTrigger value="webcam">USB Webcam</TabsTrigger>
+              <TabsTrigger value="file">Video File</TabsTrigger>
             </TabsList>
           </Tabs>
 
           {/* Common info */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-zinc-300">Camera Name</Label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label>Camera Name</Label>
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Kitchen Main Feed"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
               />
             </div>
-            <div className="space-y-1">
-              <Label className="text-xs text-zinc-300">Surveillance Location</Label>
+            <div className="space-y-1.5">
+              <Label>Surveillance Location</Label>
               <Input
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 placeholder="Kitchen - Food Prep Counter"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
               />
             </div>
           </div>
 
           {/* Conditional Fields */}
           {sourceType === 'rtsp' && (
-            <div className="space-y-3 p-3 rounded-lg border border-zinc-800 bg-zinc-900/50">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <Label className="text-xs text-zinc-300">Camera Brand / Mobile Preset</Label>
+            <div className="space-y-3 p-3 rounded-lg border border-border bg-muted/30">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Camera Brand / Preset</Label>
                   <select
                     value={brand}
                     onChange={(e) => setBrand(e.target.value)}
-                    className="w-full h-8 px-2.5 text-xs rounded-md border border-zinc-800 bg-zinc-900 text-white focus:outline-none"
+                    className="w-full h-9 px-3 text-xs sm:text-sm rounded-md border border-input bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                   >
                     {Object.entries(RTSP_PRESETS).map(([k, v]) => (
                       <option key={k} value={k}>{v.label}</option>
                     ))}
                   </select>
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-zinc-300">IP Address</Label>
+                <div className="space-y-1.5">
+                  <Label>IP Address</Label>
                   <Input
                     value={ip}
                     onChange={(e) => setIp(e.target.value)}
                     placeholder="192.168.1.100"
-                    className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <Label className="text-xs text-zinc-300">RTSP Port</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label>RTSP Port</Label>
                   <Input
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
                     placeholder="554"
-                    className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
+                    className="tabular-nums"
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-zinc-300">Username</Label>
+                <div className="space-y-1.5">
+                  <Label>Username</Label>
                   <Input
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="admin"
-                    className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-zinc-300">Password</Label>
+                <div className="space-y-1.5">
+                  <Label>Password</Label>
                   <Input
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
                   />
                 </div>
               </div>

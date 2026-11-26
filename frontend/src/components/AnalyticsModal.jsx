@@ -123,40 +123,40 @@ export default function AnalyticsModal({ isOpen, onClose, selectedCameraId }) {
           <div className="space-y-4 pt-2">
             {/* Top Stat Pills */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <Card className="bg-zinc-900 border-zinc-800 p-3">
-                <div className="text-[10px] font-bold uppercase text-zinc-400">Total Recorded</div>
-                <div className="text-xl font-bold text-white mt-1">{data?.summary?.total ?? 0}</div>
+              <Card className="p-3.5">
+                <div className="text-xs font-medium text-muted-foreground">Total Recorded</div>
+                <div className="text-xl font-bold tabular-nums text-foreground mt-1">{data?.summary?.total ?? 0}</div>
               </Card>
-              <Card className="bg-zinc-900 border-zinc-800 p-3">
-                <div className="text-[10px] font-bold uppercase text-zinc-400">Critical Pests</div>
-                <div className="text-xl font-bold text-rose-400 mt-1">{data?.summary?.pest ?? 0}</div>
+              <Card className="p-3.5">
+                <div className="text-xs font-medium text-muted-foreground">Critical Pests</div>
+                <div className={`text-xl font-bold tabular-nums mt-1 ${(data?.summary?.pest ?? 0) > 0 ? 'text-rose-400' : 'text-foreground'}`}>{data?.summary?.pest ?? 0}</div>
               </Card>
-              <Card className="bg-zinc-900 border-zinc-800 p-3">
-                <div className="text-[10px] font-bold uppercase text-zinc-400">PPE Breaches</div>
-                <div className="text-xl font-bold text-amber-300 mt-1">{data?.summary?.hygiene ?? 0}</div>
+              <Card className="p-3.5">
+                <div className="text-xs font-medium text-muted-foreground">PPE Breaches</div>
+                <div className={`text-xl font-bold tabular-nums mt-1 ${(data?.summary?.hygiene ?? 0) > 0 ? 'text-amber-300' : 'text-foreground'}`}>{data?.summary?.hygiene ?? 0}</div>
               </Card>
-              <Card className="bg-zinc-900 border-zinc-800 p-3">
-                <div className="text-[10px] font-bold uppercase text-zinc-400">AMFV Accuracy</div>
-                <div className="text-xl font-bold text-emerald-400 mt-1">99.2%</div>
+              <Card className="p-3.5">
+                <div className="text-xs font-medium text-muted-foreground">AMFV Accuracy</div>
+                <div className="text-xl font-bold tabular-nums text-foreground mt-1">99.2%</div>
               </Card>
             </div>
 
             {/* Charts Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <Card className="bg-zinc-900 border-zinc-800 p-3.5">
-                <div className="text-xs font-semibold text-white mb-2 flex items-center justify-between">
+              <Card className="p-4">
+                <div className="text-xs font-semibold text-foreground mb-2 flex items-center justify-between">
                   <span>Daily Incident Trend</span>
-                  <Badge variant="outline" className="text-[9px] text-zinc-400 border-zinc-700">Last 7 Days</Badge>
+                  <Badge variant="outline">Last 7 Days</Badge>
                 </div>
                 <div className="h-44 w-full">
                   <canvas ref={dailyChartRef} />
                 </div>
               </Card>
 
-              <Card className="bg-zinc-900 border-zinc-800 p-3.5">
-                <div className="text-xs font-semibold text-white mb-2 flex items-center justify-between">
+              <Card className="p-4">
+                <div className="text-xs font-semibold text-foreground mb-2 flex items-center justify-between">
                   <span>Peak Risk Hours (24h)</span>
-                  <Badge variant="outline" className="text-[9px] text-zinc-400 border-zinc-700">Distribution</Badge>
+                  <Badge variant="outline">Distribution</Badge>
                 </div>
                 <div className="h-44 w-full">
                   <canvas ref={hourlyChartRef} />
@@ -165,24 +165,24 @@ export default function AnalyticsModal({ isOpen, onClose, selectedCameraId }) {
             </div>
 
             {/* Camera Breakdown */}
-            <Card className="bg-zinc-900 border-zinc-800 p-3.5">
-              <div className="text-xs font-semibold text-white mb-2.5">
+            <Card className="p-4">
+              <div className="text-xs font-semibold text-foreground mb-2.5">
                 Per-Camera Incident Distribution
               </div>
               <div className="space-y-2">
                 {Object.entries(data?.per_camera || {}).length === 0 ? (
-                  <span className="text-xs text-zinc-500">No camera data available</span>
+                  <span className="text-xs text-muted-foreground">No camera data available</span>
                 ) : (
                   Object.entries(data.per_camera).map(([camName, count]) => {
                     const total = data?.summary?.total || 1;
                     const pct = Math.min(100, Math.round((count / total) * 100));
                     return (
                       <div key={camName} className="space-y-1">
-                        <div className="flex justify-between text-xs text-zinc-300">
-                          <span>{camName}</span>
-                          <span className="font-mono text-zinc-400">{count} ({pct}%)</span>
+                        <div className="flex justify-between text-xs text-muted-foreground">
+                          <span className="text-foreground">{camName}</span>
+                          <span className="tabular-nums">{count} ({pct}%)</span>
                         </div>
-                        <Progress value={pct} indicatorClassName="bg-zinc-400" className="h-1.5 bg-zinc-800" />
+                        <Progress value={pct} indicatorClassName="bg-muted-foreground" className="h-1.5 bg-muted" />
                       </div>
                     );
                   })

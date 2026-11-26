@@ -32,7 +32,7 @@ export default function CameraGrid({
 }) {
   if (cameras.length === 0) {
     return (
-      <Card className="flex flex-col items-center justify-center p-12 text-center h-full min-h-[500px] border-dashed">
+      <Card className="flex flex-col items-center justify-center p-6 sm:p-12 text-center h-full min-h-[340px] sm:min-h-[480px] border-dashed">
         <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-muted text-muted-foreground border border-border mb-3">
           <Camera className="h-6 w-6" />
         </div>
@@ -40,7 +40,7 @@ export default function CameraGrid({
         <CardDescription className="max-w-md mb-5">
           Connect your hotel kitchen IP/RTSP camera, mobile webcam, or load the demo surveillance video to begin real-time AI monitoring.
         </CardDescription>
-        <div className="flex gap-2.5">
+        <div className="flex flex-wrap justify-center gap-2.5">
           <Button onClick={onOpenAddCamera}>
             <Plus className="h-4 w-4" />
             <span>Connect Camera</span>
@@ -73,16 +73,16 @@ export default function CameraGrid({
         return (
           <Card key={cam.id} className="overflow-hidden flex flex-col p-0">
             {/* Camera Header Bar */}
-            <div className="flex items-center justify-between p-3.5 border-b border-border bg-muted/30">
-              <div className="flex items-center gap-2.5">
-                <Camera className="h-4 w-4 text-muted-foreground" />
-                <div>
-                  <div className="text-sm font-semibold text-foreground leading-tight">{cam.name}</div>
-                  <div className="text-xs text-muted-foreground">{cam.location || 'Kitchen'} &bull; {cam.source_type?.toUpperCase() || 'FILE'}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 sm:p-3.5 border-b border-border bg-muted/30">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Camera className="h-4 w-4 text-muted-foreground shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-foreground leading-tight truncate">{cam.name}</div>
+                  <div className="text-xs text-muted-foreground truncate">{cam.location || 'Kitchen'} &bull; {cam.source_type?.toUpperCase() || 'FILE'}</div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <Badge variant="outline">
                   <span className={`h-1.5 w-1.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-muted-foreground'}`} />
                   <span>{isOnline ? 'Live' : 'Offline'}</span>
@@ -97,7 +97,7 @@ export default function CameraGrid({
 
             {/* Video Feed Stage */}
             <div className={`relative w-full bg-black flex items-center justify-center overflow-hidden ${
-              isSingle ? 'aspect-[16/9] min-h-[380px] max-h-[calc(100vh-250px)]' : 'aspect-video'
+              isSingle ? 'aspect-video lg:max-h-[calc(100vh-250px)]' : 'aspect-video'
             }`}>
               <img
                 src={`/video_feed/${cam.id}`}
