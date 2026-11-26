@@ -111,9 +111,9 @@ export default function SettingsModal({ isOpen, onClose }) {
             </div>
 
             <div className="space-y-2">
-              <div className="flex justify-between text-xs text-zinc-300">
-                <Label htmlFor="conf-slider" className="text-xs text-zinc-300">Confidence Threshold</Label>
-                <span className="font-mono text-white font-bold">{conf}%</span>
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <Label htmlFor="conf-slider">Confidence Threshold</Label>
+                <span className="tabular-nums text-foreground font-semibold">{conf}%</span>
               </div>
               <Slider
                 id="conf-slider"
@@ -124,56 +124,56 @@ export default function SettingsModal({ isOpen, onClose }) {
                 onValueChange={([val]) => setConf(val)}
                 className="py-1"
               />
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-xs text-muted-foreground">
                 Recommended 45% to suppress false positives on reflections while catching fast pests.
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div className="space-y-1">
-                <Label className="text-xs text-zinc-300">Input Image Resolution</Label>
+                <Label>Input Image Resolution</Label>
                 <Input
                   value={imgsz}
                   onChange={(e) => setImgsz(e.target.value)}
                   placeholder="640"
-                  className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
+                  className="tabular-nums"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs text-zinc-300">NMS IoU Threshold</Label>
+                <Label>NMS IoU Threshold</Label>
                 <Input
                   type="number"
                   step="0.05"
                   value={iou}
                   onChange={(e) => setIou(parseFloat(e.target.value) || 0.45)}
-                  className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white"
+                  className="tabular-nums"
                 />
               </div>
             </div>
 
             <div className="flex items-center justify-between pt-1">
               <div>
-                <Label className="text-xs text-zinc-300">Geometric Aspect &amp; Size Filter</Label>
-                <p className="text-[11px] text-zinc-400">Discard oversized/tiny bounding boxes</p>
+                <Label>Geometric Aspect &amp; Size Filter</Label>
+                <p className="text-xs text-muted-foreground">Discard oversized/tiny bounding boxes</p>
               </div>
               <Switch checked={geomFilter} onCheckedChange={setGeomFilter} />
             </div>
           </div>
 
-          <Separator className="bg-zinc-800" />
+          <Separator />
 
           {/* Section 2: AMFV */}
           <div className="space-y-3">
-            <div className="text-xs font-semibold text-white uppercase tracking-wider flex items-center justify-between">
+            <div className="text-xs font-semibold text-foreground flex items-center justify-between">
               <span>AMFV Temporal Voting Configuration</span>
-              <Badge variant="outline" className="text-[10px] text-zinc-400 border-zinc-800">Tier 3 Verification</Badge>
+              <Badge variant="outline">Tier 3 Verification</Badge>
             </div>
 
             <div className="space-y-2">
-              <div className="flex justify-between text-xs text-zinc-300">
-                <Label className="text-xs text-zinc-300">Temporal Window Size</Label>
-                <span className="font-mono text-white font-bold">{amfvWindow} frames</span>
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <Label>Temporal Window Size</Label>
+                <span className="tabular-nums text-foreground font-semibold">{amfvWindow} frames</span>
               </div>
               <Slider
                 min={5}

@@ -12,8 +12,8 @@ import CentralConnectModal from './components/CentralConnectModal';
 
 import { api } from './services/api';
 import { Badge } from './components/ui/badge';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './components/ui/dialog';
 import { toast } from './components/ui/sonner';
-import { X } from 'lucide-react';
 
 export default function App() {
   // Telemetry & Data State
@@ -204,17 +204,17 @@ export default function App() {
       </main>
 
       {/* System Status Footer */}
-      <footer className="border-t border-border py-2.5 px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500 bg-zinc-950/80">
-        <div className="flex items-center gap-3">
-          <span>Enterprise Hotel CCTV Monitoring</span>
-          <span>•</span>
-          <span className="font-mono text-[11px] text-zinc-400">YOLOv8 + AMFV 10-Frame Filter</span>
-        </div>
+      <footer className="border-t border-border py-3 px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground bg-background">
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-zinc-800">shadcn/ui</Badge>
-          <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-zinc-800">React 19</Badge>
-          <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-zinc-800">Tailwind</Badge>
-          <Badge variant="outline" className="font-mono text-[10px] text-zinc-400 border-zinc-800">FastAPI</Badge>
+          <span>Enterprise Hotel CCTV Monitoring</span>
+          <span>&bull;</span>
+          <span>YOLOv8 + AMFV 10-Frame Filter</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Badge variant="outline">shadcn/ui</Badge>
+          <Badge variant="outline">React 19</Badge>
+          <Badge variant="outline">Tailwind</Badge>
+          <Badge variant="outline">FastAPI</Badge>
         </div>
       </footer>
 
@@ -253,34 +253,22 @@ export default function App() {
       />
 
       {/* High-Resolution Evidence Zoom Dialog */}
-      {zoomedImageUrl && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in"
-          onClick={() => setZoomedImageUrl(null)}
-        >
-          <div
-            className="relative max-w-4xl w-full bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-3 border-b border-zinc-800 bg-zinc-900/60">
-              <span className="text-xs font-bold text-white">Full-Resolution Violation Evidence Snapshot</span>
-              <button
-                onClick={() => setZoomedImageUrl(null)}
-                className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-zinc-800 text-zinc-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-2 bg-black flex items-center justify-center max-h-[75vh]">
+      <Dialog open={Boolean(zoomedImageUrl)} onOpenChange={(open) => !open && setZoomedImageUrl(null)}>
+        <DialogContent className="max-w-4xl p-0 gap-0 overflow-hidden">
+          <DialogHeader className="p-4 border-b border-border text-left">
+            <DialogTitle className="text-sm">Full-Resolution Violation Evidence Snapshot</DialogTitle>
+          </DialogHeader>
+          <div className="p-2 bg-black flex items-center justify-center max-h-[75vh]">
+            {zoomedImageUrl && (
               <img
                 src={zoomedImageUrl}
                 alt="Zoomed Evidence"
                 className="max-h-[70vh] w-auto object-contain rounded"
               />
-            </div>
+            )}
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

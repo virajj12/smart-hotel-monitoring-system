@@ -196,33 +196,34 @@ export default function CentralConnectModal({ isOpen, onClose, onStatusChange })
           </div>
 
           {configured && (
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-zinc-400">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
               <span>Kitchen Session ID</span>
               <div className="flex items-center gap-1.5">
-                <span className="font-mono text-zinc-200 font-semibold truncate">{status.kitchen_id}</span>
+                <span className="text-foreground font-medium truncate">{status.kitchen_id}</span>
                 <button
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(status.kitchen_id);
+                    toast.success('Kitchen Session ID copied');
                     setCopiedSessionId(true);
                     setTimeout(() => setCopiedSessionId(false), 2000);
                   }}
-                  className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
+                  className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
                   title="Copy Kitchen Session ID"
                 >
-                  {copiedSessionId ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                  {copiedSessionId ? <Check className="h-3 w-3 text-foreground" /> : <Copy className="h-3 w-3" />}
                 </button>
               </div>
               <span>Unsynced incidents</span>
-              <span className="font-mono text-zinc-200">
+              <span className="text-foreground tabular-nums">
                 {status.unsynced_count ?? 0}
               </span>
               <span>Last sync</span>
-              <span className="font-mono text-zinc-200">
+              <span className="text-foreground tabular-nums">
                 {status.last_synced_at || 'Never'}
               </span>
               <span>Sync interval</span>
-              <span className="font-mono text-zinc-200">
+              <span className="text-foreground tabular-nums">
                 {status.sync_interval_minutes || 60} min
               </span>
             </div>

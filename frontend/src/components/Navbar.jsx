@@ -49,27 +49,27 @@ export default function Navbar({
   return (
     <header className="sticky top-0 z-40 w-full border-b border-border bg-background/90 backdrop-blur-md px-6 py-3 transition-all">
       <div className="mx-auto flex max-w-[1680px] items-center justify-between">
-        {/* Brand identity - Monotonous Ash Grey & Crisp White */}
+        {/* Brand identity */}
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-800 border border-zinc-700/80 text-white">
-            <ShieldCheck className="h-5 w-5 text-white" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-muted border border-border text-foreground">
+            <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-sm font-bold tracking-tight text-white">
-                HOTEL SURVEILLANCE AI
+              <span className="text-sm font-semibold tracking-tight text-foreground">
+                Hotel Surveillance AI
               </span>
-              <Badge variant="outline" className="h-4 px-1.5 py-0 text-[9px] font-mono font-medium uppercase tracking-wider text-zinc-400 border-zinc-700">
+              <Badge variant="secondary">
                 AMFV 2.0
               </Badge>
             </div>
             <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-              <span className="flex items-center gap-1.5 font-medium">
-                <span className={`h-1.5 w-1.5 rounded-full ${onlineCams > 0 ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]' : 'bg-rose-500'}`} />
-                <span className="text-zinc-300 font-mono text-[11px]">{onlineCams > 0 ? `${onlineCams}/${totalCams} Active Feeds` : 'No Active Feed'}</span>
+              <span className="flex items-center gap-1.5 font-medium tabular-nums">
+                <span className={`h-1.5 w-1.5 rounded-full ${onlineCams > 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                <span className="text-foreground">{onlineCams > 0 ? `${onlineCams}/${totalCams} Active Feeds` : 'No Active Feed'}</span>
               </span>
-              <span className="text-zinc-600">•</span>
-              <span className="text-zinc-400 text-[11px]">YOLOv8 + 10-Frame AMFV Consensus</span>
+              <span>&bull;</span>
+              <span>YOLOv8 + 10-Frame AMFV Consensus</span>
             </div>
           </div>
         </div>
@@ -77,28 +77,28 @@ export default function Navbar({
         {/* Action Controls */}
         <div className="flex items-center gap-2">
           {/* Clock Pill */}
-          <div className="hidden md:flex items-center gap-2 rounded-md border border-border bg-secondary/50 px-3 py-1 text-xs font-mono text-zinc-300">
-            <Clock className="h-3 w-3 text-zinc-400" />
+          <div className="hidden md:flex items-center gap-2 rounded-md border border-border bg-muted/50 px-3 py-1.5 text-xs tabular-nums text-muted-foreground">
+            <Clock className="h-3.5 w-3.5" />
             <span>{timeStr || 'Connecting...'}</span>
           </div>
 
-          <Button size="sm" onClick={onOpenAddCamera} className="gap-1.5 bg-white text-zinc-950 hover:bg-zinc-200">
+          <Button size="sm" onClick={onOpenAddCamera}>
             <Plus className="h-3.5 w-3.5" />
             <span>Add Camera</span>
           </Button>
 
-          <Button variant="outline" size="sm" onClick={onOpenAnalytics} className="gap-1.5 text-zinc-300 hover:text-white border-zinc-800 hover:bg-zinc-800/60">
-            <BarChart3 className="h-3.5 w-3.5 text-zinc-400" />
+          <Button variant="outline" size="sm" onClick={onOpenAnalytics}>
+            <BarChart3 className="h-3.5 w-3.5" />
             <span>Analytics</span>
           </Button>
 
-          <Button variant="outline" size="sm" onClick={onOpenGallery} className="gap-1.5 text-zinc-300 hover:text-white border-zinc-800 hover:bg-zinc-800/60">
-            <ImageIcon className="h-3.5 w-3.5 text-zinc-400" />
+          <Button variant="outline" size="sm" onClick={onOpenGallery}>
+            <ImageIcon className="h-3.5 w-3.5" />
             <span>Evidence</span>
           </Button>
 
-          <Button variant="outline" size="sm" onClick={onExportCsv} className="gap-1.5 text-zinc-300 hover:text-white border-zinc-800 hover:bg-zinc-800/60">
-            <Download className="h-3.5 w-3.5 text-zinc-400" />
+          <Button variant="outline" size="sm" onClick={onExportCsv}>
+            <Download className="h-3.5 w-3.5" />
             <span>CSV Audit</span>
           </Button>
 
@@ -113,30 +113,26 @@ export default function Navbar({
                   ? 'Central fleet: offline'
                   : 'Connect to central fleet'
             }
-            className="gap-1.5 text-zinc-300 hover:text-white border-zinc-800 hover:bg-zinc-800/60"
           >
-            <Cloud className="h-3.5 w-3.5 text-zinc-400" />
+            <Cloud className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">Central</span>
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 centralStatus?.connected
-                  ? 'bg-emerald-400 shadow-[0_0_5px_rgba(52,211,153,0.8)]'
+                  ? 'bg-emerald-500'
                   : centralStatus?.configured
                     ? 'bg-amber-400'
-                    : 'bg-zinc-600'
+                    : 'bg-muted-foreground'
               }`}
             />
             {centralStatus?.unsynced_count > 0 && (
-              <Badge
-                variant="outline"
-                className="h-4 border-amber-700/60 px-1 text-[9px] font-mono text-amber-300"
-              >
+              <Badge variant="warning" className="h-4 px-1 text-[10px] tabular-nums">
                 {centralStatus.unsynced_count}
               </Badge>
             )}
           </Button>
 
-          <Button variant="ghost" size="icon" onClick={onOpenSettings} title="Surveillance Settings" className="text-zinc-400 hover:text-white hover:bg-zinc-800/60">
+          <Button variant="ghost" size="icon" onClick={onOpenSettings} title="Surveillance Settings">
             <Settings className="h-4 w-4" />
           </Button>
         </div>

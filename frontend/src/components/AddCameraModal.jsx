@@ -234,25 +234,24 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs text-zinc-300">Stream Subpath</Label>
+                <Label>Stream Subpath</Label>
                 <Input
                   value={rtspPath}
                   onChange={(e) => setRtspPath(e.target.value)}
                   placeholder="/live"
-                  className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white font-mono"
                 />
               </div>
             </div>
           )}
 
           {sourceType === 'http' && (
-            <div className="space-y-2 p-3 rounded-lg border border-zinc-800 bg-zinc-900/50">
+            <div className="space-y-2 p-3 rounded-lg border border-border bg-muted/30">
               <div className="flex items-center justify-between">
-                <Label className="text-xs text-zinc-300">HTTP / MJPEG Stream URL</Label>
+                <Label>HTTP / MJPEG Stream URL</Label>
                 <button
                   type="button"
                   onClick={() => setHttpUrl('http://127.0.0.1:8080/video')}
-                  className="text-[10px] text-zinc-400 hover:text-white underline font-mono"
+                  className="text-xs text-muted-foreground hover:text-foreground underline"
                 >
                   Use Mobile Server (8080)
                 </button>
@@ -261,61 +260,59 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
                 value={httpUrl}
                 onChange={(e) => setHttpUrl(e.target.value)}
                 placeholder="http://127.0.0.1:8080/video"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white font-mono"
               />
-              <p className="text-[11px] text-zinc-400">
-                Works with <code>mobile_stream_server</code> (<code>http://127.0.0.1:8080/video</code>) or apps like IP Webcam Android.
+              <p className="text-xs text-muted-foreground">
+                Works with mobile_stream_server (http://127.0.0.1:8080/video) or IP Webcam Android.
               </p>
             </div>
           )}
 
           {sourceType === 'webcam' && (
-            <div className="space-y-1 p-3 rounded-lg border border-zinc-800 bg-zinc-900/50">
-              <Label className="text-xs text-zinc-300">Webcam Device Index</Label>
+            <div className="space-y-1.5 p-3 rounded-lg border border-border bg-muted/30">
+              <Label>Webcam Device Index</Label>
               <Input
                 value={webcamIndex}
                 onChange={(e) => setWebcamIndex(e.target.value)}
                 placeholder="0"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white font-mono"
+                className="tabular-nums"
               />
-              <p className="text-[11px] text-zinc-400">
-                Default primary camera is usually index `0`.
+              <p className="text-xs text-muted-foreground">
+                Default primary camera is usually index 0.
               </p>
             </div>
           )}
 
           {sourceType === 'file' && (
-            <div className="space-y-1 p-3 rounded-lg border border-zinc-800 bg-zinc-900/50">
-              <Label className="text-xs text-zinc-300">Video File Path</Label>
+            <div className="space-y-1.5 p-3 rounded-lg border border-border bg-muted/30">
+              <Label>Video File Path</Label>
               <Input
                 value={filePath}
                 onChange={(e) => setFilePath(e.target.value)}
                 placeholder="demo1.mp4"
-                className="h-8 text-xs bg-zinc-900 border-zinc-800 text-white font-mono"
               />
-              <p className="text-[11px] text-zinc-400">
-                Enter relative or absolute path (e.g. `demo1.mp4`). Video loops continuously.
+              <p className="text-xs text-muted-foreground">
+                Enter relative or absolute path (e.g. demo1.mp4). Video loops continuously.
               </p>
             </div>
           )}
 
           {/* Constructed URL Preview & Test */}
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-2.5">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Generated Connection URI</span>
+          <div className="rounded-lg border border-border bg-muted/30 p-3">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Connection URI</span>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={handleTestConnection}
                 disabled={testing}
-                className="h-5 px-2 text-[10px] text-zinc-300 border-zinc-700 hover:bg-zinc-800 gap-1"
+                className="h-6 px-2 text-xs gap-1"
               >
-                <RefreshCw className={`h-2.5 w-2.5 ${testing ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3 w-3 ${testing ? 'animate-spin' : ''}`} />
                 <span>{testing ? 'Testing...' : 'Test Connection'}</span>
               </Button>
             </div>
-            <div className="font-mono text-[11px] text-zinc-300 truncate bg-black/40 p-1.5 rounded">
+            <div className="text-xs text-foreground truncate bg-background/60 border border-border px-2.5 py-1.5 rounded">
               {constructSourceUrl() || 'Incomplete Configuration'}
             </div>
 
