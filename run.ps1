@@ -68,7 +68,7 @@ function Invoke-PackageInstall {
 }
 
 function Install-AdaptiveDependencies {
-    param([string]$PythonPath)
+    param([string]$PythonPath, [string]$ReqHashFile, [string]$ReqHash)
     $hasNvidiaGpu = $false
     if (Get-Command "nvidia-smi" -ErrorAction SilentlyContinue) {
         try {
@@ -77,25 +77,32 @@ function Install-AdaptiveDependencies {
         } catch {}
     }
 
-    if ($hasNvidiaGpu) {
-        $cudaActive = $false
-        try {
-            $probe = & $PythonPath -c "import torch; print('1' if torch.cuda.is_available() else '0')" 2>$null
-            if ($probe -eq "1") { $cudaActive = $true }
-        } catch {}
+    try {
+        if ($hasNvidiaGpu) {
+            $cudaActive = $false
+            try {
+                $probe = & $PythonPath -c "import torch; print('1' if torch.cuda.is_available() else '0')" 2>$null
+                if ($probe -eq "1") { $cudaActive = $true }
+            } catch {}
 
-        if (-not $cudaActive) {
-            Write-Host "[GPU] NVIDIA GPU detected! Installing CUDA-enabled PyTorch (cu124)..." -ForegroundColor Cyan
-            Invoke-PackageInstall -PythonPath $PythonPath -PipArgs @("--upgrade", "torch", "torchvision", "--index-url", "https://download.pytorch.org/whl/cu124")
+            if (-not $cudaActive) {
+                Write-Host "[GPU] NVIDIA GPU detected! Installing CUDA-enabled PyTorch (cu124)..." -ForegroundColor Cyan
+                Invoke-PackageInstall -PythonPath $PythonPath -PipArgs @("--upgrade", "torch", "torchvision", "--index-url", "https://download.pytorch.org/whl/cu124")
+            } else {
+                Write-Host "[GPU] CUDA-enabled PyTorch is already active." -ForegroundColor Green
+            }
         } else {
-            Write-Host "[GPU] CUDA-enabled PyTorch is already active." -ForegroundColor Green
+            Write-Host "[i] No NVIDIA GPU detected; using requirements.txt (with Intel OpenVINO support on x86_64)..." -ForegroundColor Yellow
         }
-    } else {
-        Write-Host "[i] No NVIDIA GPU detected; using requirements.txt (with Intel OpenVINO support on x86_64)..." -ForegroundColor Yellow
-    }
 
-    Write-Host "[i] Installing/updating dependencies from requirements.txt..." -ForegroundColor Yellow
-    Invoke-PackageInstall -PythonPath $PythonPath -PipArgs @("-r", "requirements.txt")
+        Write-Host "[i] Installing/updating dependencies from requirements.txt..." -ForegroundColor Yellow
+        Invoke-PackageInstall -PythonPath $PythonPath -PipArgs @("-r", "requirements.txt")
+        if ($LASTEXITCODE -eq 0 -and $ReqHash) {
+            Set-Content -Path $ReqHashFile -Value $ReqHash -NoNewline
+        }
+    } catch {
+        Write-Host "[!] Dependency sync skipped or failed ($_). Continuing with existing environment..." -ForegroundColor Yellow
+    }
 }
 
 # 1. Resolve Python executable
@@ -117,6 +124,10 @@ if (-not $PythonExe) {
     exit 1
 }
 
+$ReqHashFile = "$ScriptDir\.venv\.req_hash"
+$CurrentReqHash = if (Test-Path "$ScriptDir\requirements.txt") { (Get-FileHash "$ScriptDir\requirements.txt" -Algorithm SHA256).Hash } else { "" }
+$SavedReqHash = if (Test-Path $ReqHashFile) { (Get-Content $ReqHashFile -Raw).Trim() } else { "" }
+
 # 2. Check if .venv exists; if not, create it & install dependencies
 if (-not (Test-Path "$ScriptDir\.venv\Scripts\python.exe")) {
     Write-Host "[i] Initializing local virtual environment in .venv..." -ForegroundColor Yellow
@@ -127,10 +138,13 @@ if (-not (Test-Path "$ScriptDir\.venv\Scripts\python.exe")) {
     }
     if (Test-Path "$ScriptDir\.venv\Scripts\python.exe") {
         $PythonExe = "$ScriptDir\.venv\Scripts\python.exe"
-        Install-AdaptiveDependencies -PythonPath $PythonExe
+        Install-AdaptiveDependencies -PythonPath $PythonExe -ReqHashFile $ReqHashFile -ReqHash $CurrentReqHash
     }
-} elseif ($Install) {
-    Install-AdaptiveDependencies -PythonPath $PythonExe
+} elseif ($Install -or ($CurrentReqHash -and $CurrentReqHash -ne $SavedReqHash)) {
+    if (-not $Install) {
+        Write-Host "[i] requirements.txt updated since last setup; syncing dependencies..." -ForegroundColor Cyan
+    }
+    Install-AdaptiveDependencies -PythonPath $PythonExe -ReqHashFile $ReqHashFile -ReqHash $CurrentReqHash
 }
 
 # 3. Check & Build Frontend Dashboard if missing

@@ -187,7 +187,23 @@ def main():
         default=os.getenv("SHMS_DEVICE", "auto"),
         help="Inference device override: auto, cpu, 0 (CUDA GPU), xpu (Intel iGPU), npu, or mps",
     )
+    parser.add_argument("--req-hash", action="store_true", help="Print requirements.txt SHA256 and exit")
+    parser.add_argument("--has-cuda", action="store_true", help="Print 1 if CUDA PyTorch is active else 0 and exit")
     args = parser.parse_args()
+
+    if args.req_hash:
+        import hashlib
+        req_file = BASE_DIR / "requirements.txt"
+        print(hashlib.sha256(req_file.read_bytes()).hexdigest() if req_file.is_file() else "")
+        return
+
+    if args.has_cuda:
+        try:
+            import torch
+            print("1" if torch.cuda.is_available() else "0")
+        except Exception:
+            print("0")
+        return
 
     if args.device and args.device.lower() != "auto":
         os.environ["SHMS_DEVICE"] = args.device

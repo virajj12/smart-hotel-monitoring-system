@@ -94,14 +94,31 @@ if not exist "%~dp0.venv\Scripts\python.exe" (
     )
 )
 
-:: 3. Adaptive GPU/CPU dependency install when creating .venv or passing --install
+:: Auto-trigger install if requirements.txt changed since last sync (e.g., after git pull)
+set "CURR_REQ_HASH="
+set "SAVED_REQ_HASH="
+set "REQ_HASH_FILE=%~dp0.venv\.req_hash"
+for /f "usebackq delims=" %%h in (`"%PYTHON_EXE%" run.py --req-hash 2^>nul`) do set "CURR_REQ_HASH=%%h"
+if exist "%REQ_HASH_FILE%" (
+    set /p SAVED_REQ_HASH=<"%REQ_HASH_FILE%"
+)
+if not "!CURR_REQ_HASH!"=="" (
+    if not "!CURR_REQ_HASH!"=="!SAVED_REQ_HASH!" (
+        if "%FORCE_INSTALL%"=="0" (
+            echo [i] requirements.txt updated since last setup; syncing dependencies...
+            set "FORCE_INSTALL=1"
+        )
+    )
+)
+
+:: 3. Adaptive GPU/CPU dependency install when creating .venv, on --install, or after requirements update
 if "%FORCE_INSTALL%"=="1" (
     where nvidia-smi >nul 2>&1
     if !errorlevel! EQU 0 (
         nvidia-smi -L >nul 2>&1
         if !errorlevel! EQU 0 (
             set "CUDA_OK=0"
-            for /f "tokens=*" %%c in ('"%PYTHON_EXE%" -c "import torch; print(1 if torch.cuda.is_available() else 0)" 2^>nul') do set "CUDA_OK=%%c"
+            for /f "usebackq delims=" %%c in (`"%PYTHON_EXE%" run.py --has-cuda 2^>nul`) do set "CUDA_OK=%%c"
             if not "!CUDA_OK!"=="1" (
                 echo [GPU] NVIDIA GPU detected! Installing CUDA PyTorch ^(cu124^)...
                 if not "%UV_EXE%"=="" (
@@ -119,6 +136,15 @@ if "%FORCE_INSTALL%"=="1" (
         "%UV_EXE%" pip install --python "%PYTHON_EXE%" -r requirements.txt
     ) else (
         "%PYTHON_EXE%" -m pip install -r requirements.txt
+    )
+    if !errorlevel! EQU 0 (
+        if not "!CURR_REQ_HASH!"=="" (
+            if exist "%~dp0.venv" (
+                > "%REQ_HASH_FILE%" <nul set /p="!CURR_REQ_HASH!"
+            )
+        )
+    ) else (
+        echo [!] Warning: dependency install returned an error. Continuing startup...
     )
 )
 
