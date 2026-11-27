@@ -15,6 +15,7 @@ hotel_monitoring.db*
 .edge_credentials.json
 .venv/
 .yolo/
+*_openvino_model/
 node_modules/
 # Allow prebuilt frontend dist so edge servers run out-of-the-box without Node.js
 /dist/

@@ -7,6 +7,7 @@ and real-time web dashboard.
 
 import os
 import sys
+import importlib.util
 
 # Isolate Ultralytics settings to local workspace to prevent Windows AppData permission issues
 os.environ.setdefault("YOLO_CONFIG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".yolo"))
@@ -82,17 +83,113 @@ assets_dir = os.path.join(FRONTEND_DIST, "assets")
 os.makedirs(assets_dir, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
+def _is_export_fresh(export_path: str, pt_path: str) -> bool:
+    """Return True if an exported OpenVINO/ONNX artifact exists and is not older than best.pt."""
+    if not os.path.exists(export_path):
+        return False
+    if not os.path.isfile(pt_path):
+        return True
+    try:
+        target_mtime = os.path.getmtime(export_path)
+        if os.path.isdir(export_path):
+            xml_files = [os.path.join(export_path, f) for f in os.listdir(export_path) if f.endswith(".xml")]
+            if not xml_files:
+                return False
+            target_mtime = max(os.path.getmtime(f) for f in xml_files)
+        return target_mtime >= (os.path.getmtime(pt_path) - 1.0)
+    except OSError:
+        return False
+
+
+def _probe_compute_hardware() -> dict:
+    """Detect available GPU/iGPU/NPU compute backends across Windows, Linux, and macOS."""
+    info = {"cuda": False, "mps": False, "ov_devices": []}
+    try:
+        import torch
+
+        info["cuda"] = bool(torch.cuda.is_available())
+        mps_backend = getattr(torch.backends, "mps", None)
+        info["mps"] = bool(mps_backend and mps_backend.is_available())
+    except Exception:
+        pass
+
+    if importlib.util.find_spec("openvino") is not None:
+        try:
+            import openvino as ov
+
+            info["ov_devices"] = list(ov.Core().available_devices)
+        except Exception:
+            info["ov_devices"] = []
+    return info
+
+
+def _select_edge_model() -> tuple[YOLO, str, str]:
+    """
+    Universally select and warm up the fastest compatible model + device:
+      1. SHMS_MODEL_PATH / SHMS_DEVICE overrides (if set)
+      2. NVIDIA CUDA GPU -> best.pt on device='0'
+      3. Apple Silicon GPU -> best.pt on device='mps'
+      4. Intel iGPU/NPU (via OpenVINO) -> best_openvino_model on 'xpu'/'npu' (auto-exported if needed)
+      5. Universal fallback -> best.pt on device='cpu'
+    """
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    pt_file = os.path.join(base_dir, "best.pt")
+    pt_ref = pt_file if os.path.isfile(pt_file) else "best.pt"
+    ov_dir = os.path.join(base_dir, "best_openvino_model")
+
+    env_model = os.environ.get("SHMS_MODEL_PATH", "").strip()
+    env_device = os.environ.get("SHMS_DEVICE", "").strip()
+    hw = _probe_compute_hardware()
+
+    candidates: list[tuple[str, str, str, bool]] = []
+
+    if env_model:
+        candidates.append((env_model, os.path.basename(env_model) or env_model, env_device or ("0" if hw["cuda"] else "cpu"), env_model != pt_ref))
+
+    if hw["cuda"] and env_device != "cpu":
+        candidates.append((pt_ref, "best.pt", env_device or "0", False))
+    elif hw["mps"] and env_device != "cpu":
+        candidates.append((pt_ref, "best.pt", env_device or "mps", False))
+
+    ov_devs = hw["ov_devices"]
+    has_ov_gpu = any(d.upper().startswith("GPU") for d in ov_devs)
+    has_ov_npu = any(d.upper().startswith("NPU") for d in ov_devs)
+    prefer_ov = bool(ov_devs) and (has_ov_gpu or has_ov_npu or os.environ.get("SHMS_PREFER_OPENVINO") == "1" or env_device in {"xpu", "npu"})
+
+    if prefer_ov and not hw["cuda"] and env_device != "cpu":
+        if not _is_export_fresh(ov_dir, pt_file) and os.path.isfile(pt_file):
+            try:
+                print("⚙️ Exporting fresh OpenVINO model from best.pt for Intel acceleration...")
+                YOLO(pt_file).export(format="openvino", half=True, dynamic=False, imgsz=640)
+            except Exception as exc:
+                print(f"⚠️ OpenVINO auto-export skipped ({exc}); using best.pt.")
+
+        if _is_export_fresh(ov_dir, pt_file):
+            ov_target = env_device or ("xpu" if has_ov_gpu else ("npu" if has_ov_npu else "cpu"))
+            candidates.append((ov_dir, "best_openvino_model", ov_target, True))
+            if ov_target != "cpu":
+                candidates.append((ov_dir, "best_openvino_model", "cpu", True))
+
+    candidates.append((pt_ref, "best.pt", env_device if env_device in {"cpu", "0", "mps"} else "cpu", False))
+
+    dummy_frame = np.zeros((320, 320, 3), dtype=np.uint8)
+    for path_str, label, target_dev, is_exported in candidates:
+        try:
+            loaded = YOLO(path_str, task="detect") if is_exported else YOLO(path_str)
+            loaded(dummy_frame, device=target_dev, verbose=False)
+            print(f"✅ YOLO model '{label}' initialized cleanly on device '{target_dev}'.")
+            return loaded, label, target_dev
+        except Exception as exc:
+            print(f"⚠️ Candidate '{label}' (device='{target_dev}') unavailable ({exc}); trying fallback...")
+
+    fallback = YOLO(pt_ref)
+    fallback(dummy_frame, device="cpu", verbose=False)
+    return fallback, "best.pt", "cpu"
+
+
 # Database & AI Model
 db = Database("hotel_monitoring.db")
-model = YOLO("best.pt")
-
-# Warm up model to fuse layers and initialize predictor before camera threads launch
-try:
-    dummy_frame = np.zeros((320, 320, 3), dtype=np.uint8)
-    model(dummy_frame, verbose=False)
-    print("✅ YOLOv8 model initialized and fused successfully.")
-except Exception as e:
-    print(f"⚠️ Model warmup warning: {e}")
+model, ACTIVE_MODEL_NAME, ACTIVE_INFER_DEVICE = _select_edge_model()
 
 # System tracking
 system_start_time = time.time()
@@ -229,7 +326,7 @@ def on_violation(
 
 
 # Initialize CameraManager with YOLO model and callback
-camera_manager = CameraManager(model=model, on_violation=on_violation)
+camera_manager = CameraManager(model=model, on_violation=on_violation, device=ACTIVE_INFER_DEVICE)
 
 # Edge-to-Central duplex synchronization manager
 from edge_sync import EdgeSyncManager
@@ -746,7 +843,8 @@ def get_system_info():
     total_frames = sum(s.frame_count for s in camera_manager.cameras.values())
 
     return JSONResponse(content={
-        "model": "best.pt",
+        "model": ACTIVE_MODEL_NAME,
+        "device": ACTIVE_INFER_DEVICE,
         "uptime_seconds": round(uptime, 1),
         "total_cameras": total_cams,
         "online_cameras": online_cams,

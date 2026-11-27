@@ -9,6 +9,33 @@ echo   SMART HOTEL MONITORING SYSTEM (SHMS) - EDGE NODE LAUNCHER
 echo ========================================================================
 echo.
 
+:: Locate uv if installed
+set "UV_EXE="
+for /f "tokens=*" %%u in ('where uv 2^>nul') do (
+    set "UV_EXE=%%u"
+    goto :UV_DONE
+)
+if exist "%LOCALAPPDATA%\Programs\Python\Python310\Scripts\uv.exe" (
+    set "UV_EXE=%LOCALAPPDATA%\Programs\Python\Python310\Scripts\uv.exe"
+)
+:UV_DONE
+
+:: Parse optional --install / --update flag before forwarding remaining args
+set "FORCE_INSTALL=0"
+set "FORWARD_ARGS="
+:ARG_LOOP
+if "%~1"=="" goto :ARGS_DONE
+if /i "%~1"=="--install" (
+    set "FORCE_INSTALL=1"
+) else if /i "%~1"=="-Install" (
+    set "FORCE_INSTALL=1"
+) else (
+    set "FORWARD_ARGS=!FORWARD_ARGS! %1"
+)
+shift
+goto :ARG_LOOP
+:ARGS_DONE
+
 :: 1. Detect Python Executable
 set "PYTHON_EXE="
 
@@ -53,22 +80,49 @@ if "%PYTHON_EXE%"=="" (
     exit /b 1
 )
 
-:: 2. Auto-create .venv if missing and uv or python available
+:: 2. Auto-create .venv if missing (with --seed so pip is also present)
 if not exist "%~dp0.venv\Scripts\python.exe" (
-    echo [i] Setting up local virtual environment (.venv)...
-    if exist "%LOCALAPPDATA%\Programs\Python\Python310\Scripts\uv.exe" (
-        "%LOCALAPPDATA%\Programs\Python\Python310\Scripts\uv.exe" venv .venv --python "%PYTHON_EXE%"
+    echo [i] Setting up local virtual environment ^(.venv^)...
+    if not "%UV_EXE%"=="" (
+        "%UV_EXE%" venv .venv --python "%PYTHON_EXE%" --seed
     ) else (
         "%PYTHON_EXE%" -m venv .venv
     )
     if exist "%~dp0.venv\Scripts\python.exe" (
         set "PYTHON_EXE=%~dp0.venv\Scripts\python.exe"
-        echo [i] Installing dependencies from requirements.txt...
+        set "FORCE_INSTALL=1"
+    )
+)
+
+:: 3. Adaptive GPU/CPU dependency install when creating .venv or passing --install
+if "%FORCE_INSTALL%"=="1" (
+    where nvidia-smi >nul 2>&1
+    if !errorlevel! EQU 0 (
+        nvidia-smi -L >nul 2>&1
+        if !errorlevel! EQU 0 (
+            set "CUDA_OK=0"
+            for /f "tokens=*" %%c in ('"%PYTHON_EXE%" -c "import torch; print(1 if torch.cuda.is_available() else 0)" 2^>nul') do set "CUDA_OK=%%c"
+            if not "!CUDA_OK!"=="1" (
+                echo [GPU] NVIDIA GPU detected! Installing CUDA PyTorch ^(cu124^)...
+                if not "%UV_EXE%"=="" (
+                    "%UV_EXE%" pip install --python "%PYTHON_EXE%" --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu124
+                ) else (
+                    "%PYTHON_EXE%" -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu124
+                )
+            ) else (
+                echo [GPU] CUDA-enabled PyTorch is already active.
+            )
+        )
+    )
+    echo [i] Installing dependencies from requirements.txt...
+    if not "%UV_EXE%"=="" (
+        "%UV_EXE%" pip install --python "%PYTHON_EXE%" -r requirements.txt
+    ) else (
         "%PYTHON_EXE%" -m pip install -r requirements.txt
     )
 )
 
-:: 3. Check and build frontend if missing
+:: 4. Check and build frontend if missing
 if not exist "%~dp0frontend\dist\index.html" (
     echo [!] Prebuilt dashboard not found in frontend\dist.
     where npm >nul 2>&1
@@ -79,17 +133,17 @@ if not exist "%~dp0frontend\dist\index.html" (
             echo [i] Installing npm packages...
             call npm install
         )
-        echo [i] Compiling production bundle (npm run build)...
+        echo [i] Compiling production bundle ^(npm run build^)...
         call npm run build
         popd
-        echo [✓] Frontend built successfully.
+        echo [+] Frontend built successfully.
     ) else (
         echo [i] Note: Node.js/npm not found. Backend will serve setup page until built.
     )
 )
 
-:: 4. Launch via run.py
-"%PYTHON_EXE%" run.py %*
+:: 5. Launch via run.py
+"%PYTHON_EXE%" run.py %FORWARD_ARGS%
 
 if %ERRORLEVEL% NEQ 0 (
     echo.

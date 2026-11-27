@@ -3,17 +3,18 @@
 Smart Hotel Monitoring System (SHMS) - Edge Server Launcher
 ===========================================================
 Single-command cross-platform runner for the SHMS Edge Vision Node.
-Handles environment detection, preflight checks, database setup,
-and boots FastAPI/Uvicorn with automatic browser launch.
+Handles hardware accelerator detection (CUDA / MPS / OpenVINO iGPU / CPU),
+preflight checks, and boots FastAPI/Uvicorn with automatic browser launch.
 """
 
-import os
-import sys
-import time
-import socket
-import shutil
 import argparse
+import importlib.util
+import os
+import shutil
+import socket
+import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -25,6 +26,7 @@ ENV_FILE = BASE_DIR / ".env"
 ENV_EXAMPLE = BASE_DIR / ".env.example"
 DB_FILE = BASE_DIR / "hotel_monitoring.db"
 MODEL_PT = BASE_DIR / "best.pt"
+MODEL_OV = BASE_DIR / "best_openvino_model"
 MODEL_ONNX = BASE_DIR / "best.onnx"
 
 # Colors for terminal output
@@ -36,12 +38,46 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 
 
-def print_banner(host: str, port: int, central_url: str):
+def detect_hardware_summary(device_override: str = "") -> str:
+    """Detect available compute hardware without mutating model weights."""
+    if device_override and device_override.lower() != "auto":
+        return f"Override ({device_override})"
+
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            gpu_name = torch.cuda.get_device_name(0)
+            return f"NVIDIA CUDA GPU ({gpu_name})"
+        mps_backend = getattr(torch.backends, "mps", None)
+        if mps_backend and mps_backend.is_available():
+            return "Apple Silicon MPS GPU"
+    except Exception:
+        pass
+
+    if importlib.util.find_spec("openvino") is not None:
+        try:
+            import openvino as ov
+
+            devs = list(ov.Core().available_devices)
+            if any(d.upper().startswith("GPU") for d in devs):
+                return f"Intel OpenVINO GPU ({', '.join(devs)})"
+            if any(d.upper().startswith("NPU") for d in devs):
+                return f"Intel OpenVINO NPU ({', '.join(devs)})"
+            return f"OpenVINO CPU ({', '.join(devs)})"
+        except Exception:
+            pass
+
+    return "CPU (PyTorch)"
+
+
+def print_banner(host: str, port: int, central_url: str, accel_summary: str):
     """Prints a styled startup banner."""
     print(f"\n{CYAN}{BOLD}" + "=" * 70)
     print("   SMART HOTEL MONITORING SYSTEM (SHMS) - EDGE VISION NODE")
     print("=" * 70 + f"{RESET}\n")
     print(f"  {GREEN}[+] Status:{RESET}          Edge Engine Initializing...")
+    print(f"  {GREEN}[+] Compute:{RESET}         {accel_summary}")
     print(f"  {GREEN}[+] Web UI:{RESET}          http://localhost:{port}")
     print(f"  {GREEN}[+] Network URL:{RESET}     http://{get_local_ip()}:{port}")
     if central_url:
@@ -86,12 +122,18 @@ def preflight_checks():
             )
 
     # 3. Verify AI Model weights exist
+    found_models = []
     if MODEL_PT.exists():
-        print(f"{GREEN}[✓] PyTorch YOLO Model found: {MODEL_PT.name}{RESET}")
-    elif MODEL_ONNX.exists():
-        print(f"{GREEN}[✓] ONNX YOLO Model found: {MODEL_ONNX.name}{RESET}")
+        found_models.append(MODEL_PT.name)
+    if MODEL_OV.is_dir():
+        found_models.append(MODEL_OV.name)
+    if MODEL_ONNX.exists():
+        found_models.append(MODEL_ONNX.name)
+
+    if found_models:
+        print(f"{GREEN}[✓] AI Model weights ready: {', '.join(found_models)}{RESET}")
     else:
-        print(f"{YELLOW}[!] Note: Neither best.pt nor best.onnx found in root. Default pretrained weights may be used.{RESET}")
+        print(f"{YELLOW}[!] Note: No local model weights (best.pt / best_openvino_model) found in root.{RESET}")
 
     # 4. Check Frontend build
     if not (FRONTEND_DIST / "index.html").exists():
@@ -140,7 +182,15 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")), help="Port to bind (default: 8000)")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the browser")
     parser.add_argument("--reload", action="store_true", help="Enable auto-reload on code change")
+    parser.add_argument(
+        "--device",
+        default=os.getenv("SHMS_DEVICE", "auto"),
+        help="Inference device override: auto, cpu, 0 (CUDA GPU), xpu (Intel iGPU), npu, or mps",
+    )
     args = parser.parse_args()
+
+    if args.device and args.device.lower() != "auto":
+        os.environ["SHMS_DEVICE"] = args.device
 
     # Preflight checks
     preflight_checks()
@@ -154,8 +204,10 @@ def main():
     except ImportError:
         pass
 
+    accel_summary = detect_hardware_summary(args.device)
+
     # Print banner
-    print_banner(args.host, args.port, central_url)
+    print_banner(args.host, args.port, central_url, accel_summary)
 
     # Spawn browser thread if not disabled
     dashboard_url = f"http://localhost:{args.port}"
@@ -168,7 +220,7 @@ def main():
         import uvicorn
     except ImportError:
         print(f"{RED}[✗] Error: 'uvicorn' is not installed in the active Python environment.{RESET}")
-        print(f"    Please run: pip install -r requirements.txt")
+        print("    Please run: pip install -r requirements.txt")
         sys.exit(1)
 
     try:

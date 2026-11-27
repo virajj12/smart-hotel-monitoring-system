@@ -1,4 +1,9 @@
-# Smart Hotel Monitoring System - edge runtime
+# Smart Hotel Monitoring System - Edge Runtime Dependencies
+# Note: run.bat / run.ps1 automatically detects NVIDIA GPUs (nvidia-smi) and
+# installs CUDA-enabled PyTorch (cu124) before installing these packages.
+# For manual GPU setup on RTX/GTX laptops, run first:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+
 fastapi>=0.115
 uvicorn[standard]>=0.30
 jinja2>=3.1
@@ -10,3 +15,6 @@ psutil>=6.0
 websocket-client>=1.8.0
 requests>=2.31.0
 python-dotenv>=1.0.0
+
+# Intel CPU + Intel UHD/Iris/Arc iGPU acceleration (skipped automatically on macOS & ARM)
+openvino>=2024.0.0; sys_platform != "darwin" and (platform_machine == "AMD64" or platform_machine == "x86_64")

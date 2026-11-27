@@ -45,6 +45,7 @@ class CameraStream:
         model,
         on_violation: Callable,
         source_type: str = "rtsp",
+        device: Optional[str] = None,
     ):
         self.camera_id = camera_id
         self.name = name
@@ -53,6 +54,7 @@ class CameraStream:
         self.model = model
         self.on_violation = on_violation
         self.source_type = source_type
+        self.device = device
 
         # State flags
         self.enabled: bool = False
@@ -194,14 +196,25 @@ class CameraStream:
     def _process_frame(self, frame: np.ndarray) -> np.ndarray:
         """Run YOLO inference with Tier 1/2 filters, update AMFV windows, fire callbacks."""
         with _MODEL_INFERENCE_LOCK:
-            results = self.model(
-                frame,
-                conf=self.conf_threshold,
-                iou=self.iou_threshold,
-                imgsz=self.imgsz,
-                augment=self.enable_tta,
-                verbose=False,
-            )
+            infer_kwargs = {
+                "conf": self.conf_threshold,
+                "iou": self.iou_threshold,
+                "imgsz": self.imgsz,
+                "augment": self.enable_tta,
+                "verbose": False,
+            }
+            if self.device:
+                infer_kwargs["device"] = self.device
+            try:
+                results = self.model(frame, **infer_kwargs)
+            except Exception as exc:
+                if self.device and self.device != "cpu":
+                    print(f"[Camera {self.camera_id}] Device '{self.device}' error ({exc}); failing over to CPU.")
+                    self.device = "cpu"
+                    infer_kwargs["device"] = "cpu"
+                    results = self.model(frame, **infer_kwargs)
+                else:
+                    raise
             annotated = results[0].plot()
 
         # Collect detected violations with max confidence per class
@@ -419,9 +432,10 @@ class CameraStream:
 class CameraManager:
     """Manages all CameraStream instances."""
 
-    def __init__(self, model, on_violation: Callable):
+    def __init__(self, model, on_violation: Callable, device: Optional[str] = None):
         self.model = model
         self.on_violation = on_violation
+        self.device = device
         self.cameras: Dict[str, CameraStream] = {}
         self._lock = threading.Lock()
 
@@ -445,6 +459,7 @@ class CameraManager:
             model=self.model,
             on_violation=self.on_violation,
             source_type=source_type,
+            device=self.device,
         )
         stream.start()
 
