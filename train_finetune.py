@@ -459,8 +459,21 @@ def deploy_weights(best_weights_path: Path, exported_artifacts: list[Path] | Non
             print(f"[DEPLOY] Deployed ONNX model -> {dest_onnx}")
 
 
+def _find_latest_checkpoint() -> Path | None:
+    """Return the most recently modified last.pt under runs/detect/*/weights/."""
+    runs_root = PROJECT_ROOT / "runs" / "detect"
+    if not runs_root.is_dir():
+        return None
+    candidates = sorted(
+        runs_root.glob("*/weights/last.pt"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
 def train_model(
-    data_yaml: str,
+    data_yaml: str | None,
     base_model: str = "yolo11s.pt",
     epochs: int = 80,
     batch_size: int = 16,
@@ -477,16 +490,15 @@ def train_model(
     workers: int = 4,
     export_format: str = "none",
     auto_deploy: bool = False,
+    resume_ckpt: str | None = None,
 ):
-    """Run YOLO training with tuned hyperparameters, validation metrics, and optional export/deploy."""
+    """Run or resume YOLO training with tuned hyperparameters, validation metrics, and optional export/deploy."""
     import torch
     from ultralytics import YOLO
 
     print("=" * 65)
     print("Smart Hotel Monitoring System - YOLO Training Pipeline")
     print("=" * 65)
-
-    check_and_prepare_dataset(data_yaml, clean_labels=True)
 
     cuda_ok = torch.cuda.is_available()
     print(f"[ENV] PyTorch {torch.__version__} | CUDA available: {cuda_ok}")
@@ -496,48 +508,88 @@ def train_model(
             "can take 15-30+ hours. Recommended: run train_colab.ipynb on free Google Colab T4 GPU (~35 mins)."
         )
 
-    run_name = f"hotel_hygiene_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    model = YOLO(base_model)
+    if resume_ckpt:
+        ckpt_path = _find_latest_checkpoint() if resume_ckpt == "auto" else Path(resume_ckpt)
+        if ckpt_path is None or not ckpt_path.exists():
+            print(f"[ERROR] No checkpoint found to resume from ({resume_ckpt}). Start a training run first.")
+            sys.exit(1)
 
-    print("\n[TRAIN] Starting training:")
-    print(f"        Base model   : {base_model}")
-    print(f"        Epochs       : {epochs} (patience={patience}, cos_lr={cos_lr})")
-    print(f"        Batch / Size : {batch_size} / {imgsz}x{imgsz}")
-    print(f"        Augmentation : mosaic=1.0 (close={close_mosaic}), copy_paste={copy_paste}, mixup={mixup}")
-    print(f"        Output run   : runs/detect/{run_name}\n")
+        # Read dataset path from checkpoint if --data was not overridden
+        if not data_yaml:
+            try:
+                ckpt_blob = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+                ckpt_data = (ckpt_blob.get("train_args") or {}).get("data")
+                if ckpt_data and Path(ckpt_data).exists():
+                    data_yaml = str(ckpt_data)
+            except Exception:
+                pass
+            if not data_yaml:
+                default_yaml = PROJECT_ROOT / "datasets" / "kitchen_hygiene" / "data.yaml"
+                if default_yaml.exists():
+                    data_yaml = str(default_yaml)
 
-    train_args = {
-        "data": data_yaml,
-        "epochs": epochs,
-        "batch": batch_size,
-        "imgsz": imgsz,
-        "project": str(PROJECT_ROOT / "runs" / "detect"),
-        "name": run_name,
-        "save": True,
-        "pretrained": True,
-        "patience": patience,
-        "cos_lr": cos_lr,
-        "lr0": lr0,
-        "mosaic": 1.0,
-        "close_mosaic": close_mosaic,
-        "copy_paste": copy_paste,
-        "mixup": mixup,
-        "scale": 0.5,
-        "fliplr": 0.5,
-        "hsv_h": 0.015,
-        "hsv_s": 0.5,
-        "hsv_v": 0.4,
-        "workers": workers,
-        "verbose": True,
-    }
-    if device:
-        train_args["device"] = device
-    if freeze_backbone > 0:
-        train_args["freeze"] = freeze_backbone
-    if cache:
-        train_args["cache"] = True if cache == "ram" else cache
+        if data_yaml:
+            check_and_prepare_dataset(data_yaml, clean_labels=True)
 
-    results = model.train(**train_args)
+        run_name = ckpt_path.parent.parent.name
+        print(f"\n[RESUME] Continuing interrupted run from: {ckpt_path}")
+        model = YOLO(str(ckpt_path))
+        resume_args: dict = {"resume": str(ckpt_path)}
+        if data_yaml:
+            resume_args["data"] = data_yaml
+        if device:
+            resume_args["device"] = device
+        if cache:
+            resume_args["cache"] = True if cache == "ram" else cache
+        results = model.train(**resume_args)
+    else:
+        if not data_yaml:
+            print("[ERROR] Please provide --data or --zip when starting a fresh training run.")
+            sys.exit(1)
+        check_and_prepare_dataset(data_yaml, clean_labels=True)
+
+        run_name = f"hotel_hygiene_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        model = YOLO(base_model)
+
+        print("\n[TRAIN] Starting training:")
+        print(f"        Base model   : {base_model}")
+        print(f"        Epochs       : {epochs} (patience={patience}, cos_lr={cos_lr})")
+        print(f"        Batch / Size : {batch_size} / {imgsz}x{imgsz}")
+        print(f"        Augmentation : mosaic=1.0 (close={close_mosaic}), copy_paste={copy_paste}, mixup={mixup}")
+        print(f"        Output run   : runs/detect/{run_name}\n")
+
+        train_args = {
+            "data": data_yaml,
+            "epochs": epochs,
+            "batch": batch_size,
+            "imgsz": imgsz,
+            "project": str(PROJECT_ROOT / "runs" / "detect"),
+            "name": run_name,
+            "save": True,
+            "pretrained": True,
+            "patience": patience,
+            "cos_lr": cos_lr,
+            "lr0": lr0,
+            "mosaic": 1.0,
+            "close_mosaic": close_mosaic,
+            "copy_paste": copy_paste,
+            "mixup": mixup,
+            "scale": 0.5,
+            "fliplr": 0.5,
+            "hsv_h": 0.015,
+            "hsv_s": 0.5,
+            "hsv_v": 0.4,
+            "workers": workers,
+            "verbose": True,
+        }
+        if device:
+            train_args["device"] = device
+        if freeze_backbone > 0:
+            train_args["freeze"] = freeze_backbone
+        if cache:
+            train_args["cache"] = True if cache == "ram" else cache
+
+        results = model.train(**train_args)
 
     save_dir = Path(results.save_dir)
     best_weights_path = save_dir / "weights" / "best.pt"
@@ -547,29 +599,28 @@ def train_model(
 
     print(f"\n[OK] Training completed! Best weights: {best_weights_path}")
 
-    # Evaluate best checkpoint on val split and test split (if present)
-    best_model = YOLO(str(best_weights_path))
-    val_metrics = best_model.val(data=data_yaml, imgsz=imgsz, split="val", verbose=False)
-    _print_validation_table(val_metrics, title=f"Best Checkpoint ({run_name} - val)")
+    if data_yaml and Path(data_yaml).exists():
+        best_model = YOLO(str(best_weights_path))
+        val_metrics = best_model.val(data=data_yaml, imgsz=imgsz, split="val", verbose=False)
+        _print_validation_table(val_metrics, title=f"Best Checkpoint ({run_name} - val)")
 
-    with open(data_yaml, "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f) or {}
-    if "test" in cfg:
-        test_metrics = best_model.val(data=data_yaml, imgsz=imgsz, split="test", verbose=False)
-        _print_validation_table(test_metrics, title=f"Best Checkpoint ({run_name} - test)")
+        with open(data_yaml, "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+        if "test" in cfg:
+            test_metrics = best_model.val(data=data_yaml, imgsz=imgsz, split="test", verbose=False)
+            _print_validation_table(test_metrics, title=f"Best Checkpoint ({run_name} - test)")
 
-    # Save structured summary alongside weights
-    summary_path = save_dir / "metrics_summary.json"
-    summary_payload = {
-        "base_model": base_model,
-        "epochs": epochs,
-        "imgsz": imgsz,
-        "val_map50": float(val_metrics.box.map50),
-        "val_map50_95": float(val_metrics.box.map),
-        "val_precision": float(val_metrics.box.mp),
-        "val_recall": float(val_metrics.box.mr),
-    }
-    summary_path.write_text(json.dumps(summary_payload, indent=2), encoding="utf-8")
+        summary_path = save_dir / "metrics_summary.json"
+        summary_payload = {
+            "base_model": base_model,
+            "epochs": epochs,
+            "imgsz": imgsz,
+            "val_map50": float(val_metrics.box.map50),
+            "val_map50_95": float(val_metrics.box.map),
+            "val_precision": float(val_metrics.box.mp),
+            "val_recall": float(val_metrics.box.mr),
+        }
+        summary_path.write_text(json.dumps(summary_payload, indent=2), encoding="utf-8")
 
     exported = export_model_weights(best_weights_path, export_format, imgsz=imgsz)
 
@@ -607,6 +658,7 @@ def main():
     parser.add_argument("--workers", type=int, default=4, help="DataLoader worker processes (default: 4)")
     parser.add_argument("--export", type=str, default="none", choices=["none", "openvino", "onnx", "both"], help="Export format after training")
     parser.add_argument("--deploy", action="store_true", help="Automatically back up and deploy trained weights to root best.pt")
+    parser.add_argument("--resume", nargs="?", const="auto", default=None, help="Resume interrupted training from latest last.pt (or specify path to last.pt)")
 
     # Optional Roboflow download arguments
     parser.add_argument("--roboflow-key", type=str, help="Roboflow API key to auto-download dataset")
@@ -628,8 +680,8 @@ def main():
             args.roboflow_key, args.rf_workspace, args.rf_project, args.rf_version
         )
 
-    if not data_yaml:
-        print("[ERROR] Please provide --zip <dataset.zip>, --data <path/to/data.yaml>, or --roboflow-* args.")
+    if not data_yaml and not args.resume:
+        print("[ERROR] Please provide --zip <dataset.zip>, --data <path/to/data.yaml>, --resume, or --roboflow-* args.")
         sys.exit(1)
 
     if args.prepare_only:
@@ -666,6 +718,7 @@ def main():
         workers=args.workers,
         export_format=args.export,
         auto_deploy=args.deploy,
+        resume_ckpt=args.resume,
     )
 
 
