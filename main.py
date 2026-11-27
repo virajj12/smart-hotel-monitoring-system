@@ -7,6 +7,8 @@ and real-time web dashboard.
 
 import os
 import sys
+import shutil
+import subprocess
 import importlib.util
 
 # Isolate Ultralytics settings to local workspace to prevent Windows AppData permission issues
@@ -103,15 +105,25 @@ def _is_export_fresh(export_path: str, pt_path: str) -> bool:
 
 def _probe_compute_hardware() -> dict:
     """Detect available GPU/iGPU/NPU compute backends across Windows, Linux, and macOS."""
-    info = {"cuda": False, "mps": False, "ov_devices": []}
+    info = {"cuda": False, "mps": False, "ov_devices": [], "nvidia_smi": False, "torch_ver": "unknown"}
     try:
         import torch
 
+        info["torch_ver"] = str(torch.__version__)
         info["cuda"] = bool(torch.cuda.is_available())
         mps_backend = getattr(torch.backends, "mps", None)
         info["mps"] = bool(mps_backend and mps_backend.is_available())
     except Exception:
         pass
+
+    if not info["cuda"]:
+        smi = shutil.which("nvidia-smi")
+        if smi:
+            try:
+                res = subprocess.run([smi, "-L"], capture_output=True, text=True, timeout=3)
+                info["nvidia_smi"] = res.returncode == 0 and bool(res.stdout.strip())
+            except Exception:
+                pass
 
     if importlib.util.find_spec("openvino") is not None:
         try:
@@ -140,6 +152,12 @@ def _select_edge_model() -> tuple[YOLO, str, str]:
     env_model = os.environ.get("SHMS_MODEL_PATH", "").strip()
     env_device = os.environ.get("SHMS_DEVICE", "").strip()
     hw = _probe_compute_hardware()
+
+    if hw.get("nvidia_smi") and not hw["cuda"]:
+        print(
+            f"⚠️ NVIDIA GPU detected by nvidia-smi, but PyTorch is CPU-only ({hw['torch_ver']}) on Python {sys.version_info.major}.{sys.version_info.minor}!\n"
+            "   Your GTX/RTX GPU is NOT being used. Run 'run.bat --install' (Python 3.11/3.12 recommended) to enable CUDA acceleration."
+        )
 
     candidates: list[tuple[str, str, str, bool]] = []
 

@@ -20,7 +20,7 @@ if exist "%LOCALAPPDATA%\Programs\Python\Python310\Scripts\uv.exe" (
 )
 :UV_DONE
 
-:: Parse optional --install / --update flag before forwarding remaining args
+:: Parse optional --install / -Install flag before forwarding remaining args
 set "FORCE_INSTALL=0"
 set "FORWARD_ARGS="
 :ARG_LOOP
@@ -36,53 +36,50 @@ shift
 goto :ARG_LOOP
 :ARGS_DONE
 
-:: 1. Detect Python Executable
+:: 1. Detect Python (prefer existing .venv, then Python 3.11 / 3.12 over 3.14)
 set "PYTHON_EXE="
+set "NEEDS_CREATE=0"
 
-:: Check local .venv first
 if exist "%~dp0.venv\Scripts\python.exe" (
     set "PYTHON_EXE=%~dp0.venv\Scripts\python.exe"
     goto :PYTHON_FOUND
 )
+set "NEEDS_CREATE=1"
 
-:: Check system python
+if exist "%APPDATA%\uv\python\cpython-3.11.13-windows-x86_64-none\python.exe" (
+    set "PYTHON_EXE=%APPDATA%\uv\python\cpython-3.11.13-windows-x86_64-none\python.exe"
+    goto :PYTHON_FOUND
+)
+for %%V in (311 312 310) do (
+    if exist "%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe" (
+        set "PYTHON_EXE=%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe"
+        goto :PYTHON_FOUND
+    )
+)
+for /f "usebackq delims=" %%p in (`py -3.11 -c "import sys; print(sys.executable)" 2^>nul`) do (
+    set "PYTHON_EXE=%%p"
+    goto :PYTHON_FOUND
+)
+for /f "usebackq delims=" %%p in (`py -3.12 -c "import sys; print(sys.executable)" 2^>nul`) do (
+    set "PYTHON_EXE=%%p"
+    goto :PYTHON_FOUND
+)
 for /f "tokens=*" %%i in ('where python 2^>nul') do (
     set "PYTHON_EXE=%%i"
     goto :PYTHON_FOUND
 )
 
-:: Check py launcher
-for /f "tokens=*" %%i in ('where py 2^>nul') do (
-    set "PYTHON_EXE=py -3"
-    goto :PYTHON_FOUND
-)
-
-:: Check uv installed python path
-if exist "%APPDATA%\uv\python\cpython-3.11.13-windows-x86_64-none\python.exe" (
-    set "PYTHON_EXE=%APPDATA%\uv\python\cpython-3.11.13-windows-x86_64-none\python.exe"
-    goto :PYTHON_FOUND
-)
-
-:: Check standard LocalAppData Python
-for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python*") do (
-    if exist "%%D\python.exe" (
-        set "PYTHON_EXE=%%D\python.exe"
-        goto :PYTHON_FOUND
-    )
-)
-
 :PYTHON_FOUND
 if "%PYTHON_EXE%"=="" (
-    echo [ERROR] Python was not found on your system!
-    echo Please install Python 3.10+ or run 'uv python install 3.11'
-    echo.
+    echo [ERROR] Python 3.10+ was not found on your system!
+    echo Please install Python 3.11 or 3.12 and try again.
     pause
     exit /b 1
 )
 
-:: 2. Auto-create .venv if missing (with --seed so pip is also present)
-if not exist "%~dp0.venv\Scripts\python.exe" (
-    echo [i] Setting up local virtual environment ^(.venv^)...
+:: 2. Create .venv if missing
+if "%NEEDS_CREATE%"=="1" (
+    echo [i] Setting up local virtual environment ^(.venv^) using %PYTHON_EXE%...
     if not "%UV_EXE%"=="" (
         "%UV_EXE%" venv .venv --python "%PYTHON_EXE%" --seed
     ) else (
@@ -94,58 +91,11 @@ if not exist "%~dp0.venv\Scripts\python.exe" (
     )
 )
 
-:: Auto-trigger install if requirements.txt changed since last sync (e.g., after git pull)
-set "CURR_REQ_HASH="
-set "SAVED_REQ_HASH="
-set "REQ_HASH_FILE=%~dp0.venv\.req_hash"
-for /f "usebackq delims=" %%h in (`"%PYTHON_EXE%" run.py --req-hash 2^>nul`) do set "CURR_REQ_HASH=%%h"
-if exist "%REQ_HASH_FILE%" (
-    set /p SAVED_REQ_HASH=<"%REQ_HASH_FILE%"
-)
-if not "!CURR_REQ_HASH!"=="" (
-    if not "!CURR_REQ_HASH!"=="!SAVED_REQ_HASH!" (
-        if "%FORCE_INSTALL%"=="0" (
-            echo [i] requirements.txt updated since last setup; syncing dependencies...
-            set "FORCE_INSTALL=1"
-        )
-    )
-)
-
-:: 3. Adaptive GPU/CPU dependency install when creating .venv, on --install, or after requirements update
+:: 3. Adaptive CUDA / OpenVINO / requirements sync via run.py
 if "%FORCE_INSTALL%"=="1" (
-    where nvidia-smi >nul 2>&1
-    if !errorlevel! EQU 0 (
-        nvidia-smi -L >nul 2>&1
-        if !errorlevel! EQU 0 (
-            set "CUDA_OK=0"
-            for /f "usebackq delims=" %%c in (`"%PYTHON_EXE%" run.py --has-cuda 2^>nul`) do set "CUDA_OK=%%c"
-            if not "!CUDA_OK!"=="1" (
-                echo [GPU] NVIDIA GPU detected! Installing CUDA PyTorch ^(cu124^)...
-                if not "%UV_EXE%"=="" (
-                    "%UV_EXE%" pip install --python "%PYTHON_EXE%" --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu124
-                ) else (
-                    "%PYTHON_EXE%" -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu124
-                )
-            ) else (
-                echo [GPU] CUDA-enabled PyTorch is already active.
-            )
-        )
-    )
-    echo [i] Installing dependencies from requirements.txt...
-    if not "%UV_EXE%"=="" (
-        "%UV_EXE%" pip install --python "%PYTHON_EXE%" -r requirements.txt
-    ) else (
-        "%PYTHON_EXE%" -m pip install -r requirements.txt
-    )
-    if !errorlevel! EQU 0 (
-        if not "!CURR_REQ_HASH!"=="" (
-            if exist "%~dp0.venv" (
-                > "%REQ_HASH_FILE%" <nul set /p="!CURR_REQ_HASH!"
-            )
-        )
-    ) else (
-        echo [!] Warning: dependency install returned an error. Continuing startup...
-    )
+    "%PYTHON_EXE%" run.py --force-sync-deps
+) else (
+    "%PYTHON_EXE%" run.py --sync-deps
 )
 
 :: 4. Check and build frontend if missing
@@ -156,15 +106,10 @@ if not exist "%~dp0frontend\dist\index.html" (
         echo [i] Node.js/npm detected. Auto-building React dashboard...
         pushd "%~dp0frontend"
         if not exist "node_modules" (
-            echo [i] Installing npm packages...
             call npm install
         )
-        echo [i] Compiling production bundle ^(npm run build^)...
         call npm run build
         popd
-        echo [+] Frontend built successfully.
-    ) else (
-        echo [i] Note: Node.js/npm not found. Backend will serve setup page until built.
     )
 )
 
