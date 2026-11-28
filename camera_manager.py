@@ -377,11 +377,13 @@ class CameraStream:
             return buf.tobytes()
 
     def get_raw_frame(self) -> Optional[np.ndarray]:
-        """Return the latest annotated frame as a numpy array copy."""
+        """Return the latest annotated frame (or raw frame if still warming up) as a numpy copy."""
         with self._frame_lock:
-            if self._annotated_frame is None:
-                return None
-            return self._annotated_frame.copy()
+            if self._annotated_frame is not None:
+                return self._annotated_frame.copy()
+            if self._latest_frame is not None:
+                return self._latest_frame.copy()
+            return None
 
     def generate_mjpeg(self):
         """Generator yielding MJPEG boundary frames for streaming."""

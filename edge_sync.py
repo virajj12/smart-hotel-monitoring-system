@@ -25,8 +25,19 @@ import websocket
 
 try:
     import requests
+    from requests.adapters import HTTPAdapter
 except ImportError:
     requests = None
+    HTTPAdapter = None
+
+_HTTP_SESSION = None
+if requests is not None:
+    _HTTP_SESSION = requests.Session()
+    _HTTP_SESSION.headers.update({"User-Agent": "SHMS-Edge/2.0"})
+    if HTTPAdapter is not None:
+        _adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        _HTTP_SESSION.mount("https://", _adapter)
+        _HTTP_SESSION.mount("http://", _adapter)
 
 
 class EdgeSyncManager:
@@ -93,6 +104,8 @@ class EdgeSyncManager:
         self._ws_lock = threading.Lock()
         self._sync_lock = threading.Lock()
         self._status_lock = threading.Lock()
+        self._inflight_lock = threading.Lock()
+        self._inflight_commands: set[str] = set()
         self._stop_event = threading.Event()
         self._reconnect_event = threading.Event()
         self._epoch = 0
@@ -535,10 +548,10 @@ class EdgeSyncManager:
                     self._backoff = 2
                     self._last_heartbeat = time.monotonic()
 
-                    # Process commands from central server queue
+                    # Dispatch queued commands asynchronously so poll loop stays responsive
                     commands = resp.get("commands") or []
                     for cmd in commands:
-                        self._handle_command(cmd)
+                        self._dispatch_command_async(cmd)
 
                     # Trigger auto-sync if unsynced snapshots reach threshold (>= 5), or periodic sync
                     now = time.monotonic()
@@ -565,7 +578,7 @@ class EdgeSyncManager:
                 self._reconnect_event.clear()
                 continue
 
-            wait_seconds = 3 if self._ws_connected else min(15, self._backoff * 2)
+            wait_seconds = 1.2 if self._ws_connected else min(15, self._backoff * 2)
             if not self._ws_connected:
                 self._backoff = min(30, self._backoff * 2)
             self._reconnect_event.wait(wait_seconds)
@@ -596,7 +609,7 @@ class EdgeSyncManager:
             incidents = []
             encoded_snapshot_bytes = 0
             for row in rows:
-                incident, _ = self._build_incident(row, allow_direct_upload=False)
+                incident, _ = self._build_incident(row, allow_direct_upload=True)
                 encoded_size = len(incident.get("snapshot_base64") or "")
                 if (
                     incidents
@@ -694,8 +707,12 @@ class EdgeSyncManager:
         if not supabase_url or not supabase_key:
             return None
         try:
-            with open(local_path, "rb") as handle:
-                raw_bytes = handle.read()
+            b64_str = self._read_snapshot(local_path)
+            if b64_str:
+                raw_bytes = base64.b64decode(b64_str)
+            else:
+                with open(local_path, "rb") as handle:
+                    raw_bytes = handle.read()
             upload_url = f"{supabase_url}/storage/v1/object/{supabase_bucket}/incidents/{filename}"
             headers = {
                 "Authorization": f"Bearer {supabase_key}",
@@ -703,40 +720,59 @@ class EdgeSyncManager:
                 "Content-Type": "image/jpeg",
                 "x-upsert": "true",
             }
-            if requests is not None:
-                resp = requests.post(upload_url, data=raw_bytes, headers=headers, timeout=3)
+            if _HTTP_SESSION is not None:
+                resp = _HTTP_SESSION.post(upload_url, data=raw_bytes, headers=headers, timeout=5)
                 if resp.status_code in (200, 201):
                     return f"{supabase_url}/storage/v1/object/public/{supabase_bucket}/incidents/{filename}"
-                resp = requests.put(upload_url, data=raw_bytes, headers=headers, timeout=3)
+                resp = _HTTP_SESSION.put(upload_url, data=raw_bytes, headers=headers, timeout=5)
                 if resp.status_code in (200, 201):
                     return f"{supabase_url}/storage/v1/object/public/{supabase_bucket}/incidents/{filename}"
             else:
-                # Standard-library fallback
                 req = urllib.request.Request(upload_url, data=raw_bytes, headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=3) as resp:
+                with urllib.request.urlopen(req, timeout=5) as resp:
                     if resp.status in (200, 201):
                         return f"{supabase_url}/storage/v1/object/public/{supabase_bucket}/incidents/{filename}"
         except Exception:
             pass
         return None
 
+    @staticmethod
+    def _resolve_snapshot_path(snapshot_path: str | None) -> str | None:
+        if not snapshot_path:
+            return None
+        if os.path.exists(snapshot_path):
+            return snapshot_path
+        alt = os.path.join(os.path.dirname(os.path.abspath(__file__)), snapshot_path)
+        return alt if os.path.exists(alt) else None
+
+    @staticmethod
+    def _to_iso_timestamp(ts_value: str | None) -> str:
+        raw = str(ts_value or "").strip()
+        if not raw:
+            return datetime.now().astimezone().isoformat()
+        if "T" in raw or raw.endswith("Z") or "+" in raw:
+            return raw
+        try:
+            dt = datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S")
+            return dt.astimezone().isoformat()
+        except ValueError:
+            return raw
+
     def _build_incident(self, row: dict, allow_direct_upload: bool = True) -> tuple[dict, bool]:
         camera_id = row.get("camera_id") or ""
         cam = self.camera_manager.get_camera(camera_id) if camera_id else None
-        snapshot_path = row.get("snapshot_path")
+        snapshot_path = self._resolve_snapshot_path(row.get("snapshot_path"))
         snapshot_url = None
         snapshot_b64 = None
         direct_ok = allow_direct_upload
         filename = None
 
-        if snapshot_path and os.path.exists(snapshot_path):
+        if snapshot_path:
             filename = os.path.basename(snapshot_path)
-            # 1. Attempt direct upload to Supabase Storage if allowed
             if allow_direct_upload:
                 snapshot_url = self._upload_snapshot_to_supabase(snapshot_path, filename)
                 if not snapshot_url:
                     direct_ok = False
-            # 2. Fallback to base64 so Central Server can upload or store
             if not snapshot_url:
                 snapshot_b64 = self._read_snapshot(snapshot_path)
 
@@ -747,27 +783,38 @@ class EdgeSyncManager:
             "camera_name": cam.name if cam else (camera_id or "Unknown"),
             "label": row["label"],
             "category": row.get("category") or "hygiene",
-            "timestamp": row["timestamp"],
+            "timestamp": self._to_iso_timestamp(row.get("timestamp")),
             "confidence": row.get("confidence", 0.0),
             "amfv_ratio": row.get("amfv_ratio", 0.0),
             "snapshot_filename": filename,
             "snapshot_url": snapshot_url,
             "snapshot_base64": snapshot_b64,
-            "snapshot_b64": snapshot_b64,
         }
         return incident, direct_ok
 
     @classmethod
     def _read_snapshot(cls, snapshot_path: str | None) -> str | None:
-        if not snapshot_path:
+        resolved = cls._resolve_snapshot_path(snapshot_path)
+        if not resolved:
             return None
         try:
-            with open(snapshot_path, "rb") as handle:
+            with open(resolved, "rb") as handle:
                 raw = handle.read()
+            # Downscale/compress heavy JPEGs so multi-incident batches fit under Vercel payload limits
+            if len(raw) > 450 * 1024:
+                img = cv2.imread(resolved)
+                if img is not None:
+                    h, w = img.shape[:2]
+                    if w > 1280:
+                        scale = 1280.0 / w
+                        img = cv2.resize(img, (1280, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+                    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                    if ok:
+                        raw = buf.tobytes()
             if len(raw) > cls.MAX_SNAPSHOT_BYTES:
                 print(
                     f"[Edge Sync] Skipping oversized snapshot "
-                    f"({len(raw)} bytes): {snapshot_path}"
+                    f"({len(raw)} bytes): {resolved}"
                 )
                 return None
             return base64.b64encode(raw).decode("utf-8")
@@ -885,7 +932,7 @@ class EdgeSyncManager:
         except (ValueError, TypeError):
             cd = None
 
-        for stream in self.camera_manager.cameras.values():
+        for stream in list(self.camera_manager.cameras.values()):
             stream.update_amfv_config(
                 window_size=ws,
                 threshold_pest=tp,
@@ -901,6 +948,26 @@ class EdgeSyncManager:
             self.db.set_setting("amfv_threshold_hygiene", str(th))
         if cd is not None:
             self.db.set_setting("cooldown_seconds", str(cd))
+
+    def _dispatch_command_async(self, cmd: dict):
+        if not isinstance(cmd, dict):
+            return
+        cmd_id = str(cmd.get("id") or "")
+        if cmd_id:
+            with self._inflight_lock:
+                if cmd_id in self._inflight_commands:
+                    return
+                self._inflight_commands.add(cmd_id)
+
+        def _runner():
+            try:
+                self._handle_command(cmd)
+            finally:
+                if cmd_id:
+                    with self._inflight_lock:
+                        self._inflight_commands.discard(cmd_id)
+
+        threading.Thread(target=_runner, name=f"edge-cmd-{cmd_id[:8] or 'x'}", daemon=True).start()
 
     def _send_heartbeat(self):
         try:
@@ -939,39 +1006,85 @@ class EdgeSyncManager:
         cmd_id = cmd.get("id")
         cmd_type = cmd.get("command") or cmd.get("type") or cmd.get("action")
         payload = cmd.get("payload") or cmd.get("config") or {}
+        if not isinstance(payload, dict):
+            payload = {}
         camera_id = cmd.get("camera_id") or payload.get("camera_id")
 
         if cmd_type == "capture_snapshot":
             self._execute_snapshot_command(cmd_id, camera_id)
         elif cmd_type in ("trigger_sync", "sync_now"):
-            self.trigger_sync()
+            result = self._run_batch_sync(reason="remote")
+            if cmd_id:
+                self._send_command_reply(
+                    cmd_id,
+                    status="completed" if result.get("success") else "failed",
+                    error_message=result.get("error"),
+                )
         elif cmd_type == "update_config":
-            self._apply_config(payload)
+            try:
+                self._apply_config(payload)
+                if cmd_id:
+                    self._send_command_reply(cmd_id, status="completed")
+            except Exception as exc:
+                if cmd_id:
+                    self._send_command_reply(cmd_id, status="failed", error_message=str(exc))
+        elif cmd_id:
+            self._send_command_reply(cmd_id, status="failed", error_message=f"Unsupported command: {cmd_type}")
 
     def _execute_snapshot_command(self, command_id: str | None, camera_id: str | None):
-        """Captures on-demand live snapshot and sends it directly to Central Server as ephemeral base64."""
+        """Captures on-demand live snapshot and sends a compact JPEG reply to Central Server."""
+        requested_id = (camera_id or "").strip()
         camera = None
-        resolved_id = camera_id or ""
-        if resolved_id and resolved_id not in ("all", "*"):
-            camera = self.camera_manager.get_camera(resolved_id)
-        if camera is None:
-            cameras = self.camera_manager.list_cameras()
-            if cameras:
-                resolved_id = cameras[0]["id"]
-                camera = self.camera_manager.get_camera(resolved_id)
+        resolved_id = requested_id
+
+        if requested_id and requested_id not in ("all", "*", "auto"):
+            camera = self.camera_manager.get_camera(requested_id)
+
+        frame = None
+        if camera is not None:
+            for _ in range(5):
+                frame = camera.get_raw_frame()
+                if frame is not None:
+                    break
+                time.sleep(0.08)
+        else:
+            # Auto-pick the first connected camera that actually has a live frame ready
+            for cam_info in self.camera_manager.list_cameras():
+                cid = cam_info.get("id")
+                cand = self.camera_manager.get_camera(cid) if cid else None
+                if cand is not None:
+                    f = cand.get_raw_frame()
+                    if f is not None:
+                        camera = cand
+                        resolved_id = cid
+                        frame = f
+                        break
+                    if camera is None:
+                        camera = cand
+                        resolved_id = cid
 
         if camera is None:
             if command_id:
                 self._send_command_reply(command_id, status="failed", error_message="No camera available")
             return
 
-        frame = camera.get_raw_frame()
         if frame is None:
             if command_id:
-                self._send_command_reply(command_id, status="failed", error_message="Camera has no frame yet")
+                self._send_command_reply(
+                    command_id,
+                    status="failed",
+                    error_message=f"Camera '{camera.name}' has no active frame yet",
+                    camera_id=resolved_id,
+                    camera_name=camera.name,
+                )
             return
 
-        ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        h, w = frame.shape[:2]
+        if w > 960:
+            scale = 960.0 / w
+            frame = cv2.resize(frame, (960, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+
+        ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
         if not ok:
             if command_id:
                 self._send_command_reply(command_id, status="failed", error_message="Failed to encode JPEG")
@@ -979,7 +1092,13 @@ class EdgeSyncManager:
 
         b64 = base64.b64encode(buffer.tobytes()).decode("utf-8")
         if command_id:
-            self._send_command_reply(command_id, status="completed", image_base64=b64, camera_id=resolved_id)
+            self._send_command_reply(
+                command_id,
+                status="completed",
+                image_base64=b64,
+                camera_id=resolved_id,
+                camera_name=camera.name,
+            )
 
     def _send_command_reply(
         self,
@@ -988,10 +1107,12 @@ class EdgeSyncManager:
         image_base64: str | None = None,
         error_message: str | None = None,
         camera_id: str | None = None,
+        camera_name: str | None = None,
     ):
         payload = {
             "command_id": command_id,
             "edge_id": self.kitchen_id,
+            "auth_token": self.auth_token,
             "status": status,
         }
         if image_base64:
@@ -1000,8 +1121,10 @@ class EdgeSyncManager:
             payload["error_message"] = error_message
         if camera_id:
             payload["camera_id"] = camera_id
+        if camera_name:
+            payload["camera_name"] = camera_name
         try:
-            self._post_json(f"{self.central_url}/api/edge/command_reply", payload, timeout=8)
+            self._post_json(f"{self.central_url}/api/edge/command_reply", payload, timeout=12)
         except Exception as exc:
             print(f"[Edge Sync] Failed to send command reply: {exc}")
 
@@ -1077,12 +1200,11 @@ class EdgeSyncManager:
 
     @staticmethod
     def _get_json(url: str, timeout: int = 30) -> dict:
-        if requests is not None:
+        if _HTTP_SESSION is not None:
             for attempt in range(2):
                 try:
-                    resp = requests.get(
+                    resp = _HTTP_SESSION.get(
                         url,
-                        headers={"User-Agent": "SHMS-Edge/2.0"},
                         timeout=timeout,
                     )
                     if resp.status_code >= 400:
@@ -1127,13 +1249,12 @@ class EdgeSyncManager:
 
     @staticmethod
     def _post_json(url: str, payload: dict, timeout: int = 30) -> dict:
-        if requests is not None:
+        if _HTTP_SESSION is not None:
             for attempt in range(2):
                 try:
-                    resp = requests.post(
+                    resp = _HTTP_SESSION.post(
                         url,
                         json=payload,
-                        headers={"User-Agent": "SHMS-Edge/2.0"},
                         timeout=timeout,
                     )
                     if resp.status_code >= 400:
