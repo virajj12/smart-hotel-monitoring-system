@@ -63,7 +63,12 @@ export default function SettingsModal({ isOpen, onClose }) {
     setSaving(true);
     setSavedSuccess(false);
     try {
-      await api.updateSettings({
+        const parsedCooldown = Number.parseInt(cooldown, 10);
+        const safeCooldown = Number.isNaN(parsedCooldown)
+          ? 30
+          : Math.max(0, Math.min(3600, parsedCooldown));
+
+        await api.updateSettings({
         conf_threshold: conf / 100,
         imgsz: parseInt(imgsz) || 640,
         geometric_filter: geomFilter,
@@ -72,7 +77,7 @@ export default function SettingsModal({ isOpen, onClose }) {
         amfv_window: parseInt(amfvWindow) || 10,
         amfv_threshold_pest: parseFloat(pestThreshold),
         amfv_threshold_hygiene: parseFloat(hygieneThreshold),
-        cooldown_seconds: parseInt(cooldown) || 30,
+        cooldown_seconds: safeCooldown,
         notification_email: email,
         webhook_url: webhook,
       });
@@ -213,6 +218,36 @@ export default function SettingsModal({ isOpen, onClose }) {
                   className="tabular-nums"
                 />
               </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <Label htmlFor="cooldown-slider">Alert Cooldown Time</Label>
+                <span className="tabular-nums text-foreground font-semibold">{cooldown} sec</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <Slider
+                  id="cooldown-slider"
+                  min={0}
+                  max={300}
+                  step={5}
+                  value={[Math.min(300, Math.max(0, Number(cooldown) || 0))]}
+                  onValueChange={([val]) => setCooldown(val)}
+                  className="flex-1 py-1"
+                />
+                <Input
+                  type="number"
+                  min={0}
+                  max={3600}
+                  value={cooldown}
+                  onChange={(e) => setCooldown(e.target.value)}
+                  className="w-20 h-8 tabular-nums text-xs"
+                  aria-label="Alert Cooldown Seconds"
+                />
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                Minimum wait per class before recording repeat snapshots &amp; alerts (default: 30 sec).
+              </p>
             </div>
           </div>
 

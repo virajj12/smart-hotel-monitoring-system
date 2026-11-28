@@ -351,6 +351,22 @@ from edge_sync import EdgeSyncManager
 edge_sync = EdgeSyncManager(db=db, camera_manager=camera_manager)
 
 
+def _apply_saved_settings() -> None:
+    """Load persisted calibration, AMFV, and cooldown settings onto all active streams."""
+    saved_settings = db.get_all_settings()
+    camera_manager.update_all_configs(
+        window_size=int(saved_settings.get("amfv_window", 10)),
+        threshold_pest=float(saved_settings.get("amfv_threshold_pest", 0.2)),
+        threshold_hygiene=float(saved_settings.get("amfv_threshold_hygiene", 0.4)),
+        cooldown=max(0, int(saved_settings.get("cooldown_seconds", 30))),
+        conf_threshold=float(saved_settings.get("conf_threshold", 0.45)),
+        geometric_filter=saved_settings.get("geometric_filter", "1") == "1",
+        imgsz=int(saved_settings.get("imgsz", 640)),
+        iou_threshold=float(saved_settings.get("iou_threshold", 0.45)),
+        enable_tta=saved_settings.get("enable_tta", "0") == "1",
+    )
+
+
 @app.on_event("startup")
 def startup_event():
     """Load enabled cameras from the database and start streaming."""
@@ -397,18 +413,7 @@ def startup_event():
 
     # Load and apply calibration & AMFV settings from database
     try:
-        saved_settings = db.get_all_settings()
-        camera_manager.update_all_configs(
-            window_size=int(saved_settings.get("amfv_window", 10)),
-            threshold_pest=float(saved_settings.get("amfv_threshold_pest", 0.2)),
-            threshold_hygiene=float(saved_settings.get("amfv_threshold_hygiene", 0.4)),
-            cooldown=int(saved_settings.get("cooldown_seconds", 30)),
-            conf_threshold=float(saved_settings.get("conf_threshold", 0.45)),
-            geometric_filter=saved_settings.get("geometric_filter", "1") == "1",
-            imgsz=int(saved_settings.get("imgsz", 640)),
-            iou_threshold=float(saved_settings.get("iou_threshold", 0.45)),
-            enable_tta=saved_settings.get("enable_tta", "0") == "1",
-        )
+        _apply_saved_settings()
     except Exception as e:
         print(f"⚠️ [Startup] Calibration apply warning: {e}")
 
@@ -542,6 +547,10 @@ async def add_camera(payload: Dict[str, Any] = Body(...)):
         source_type=source_type,
         camera_id=cam_id,
     )
+    try:
+        _apply_saved_settings()
+    except Exception:
+        pass
 
     return JSONResponse(content={
         "id": cam_id,
@@ -1077,9 +1086,10 @@ async def update_settings(payload: Dict[str, Any] = Body(...)):
             pass
 
     cooldown_val = None
-    if "cooldown_seconds" in payload and payload["cooldown_seconds"] is not None:
+    raw_cd = payload.get("cooldown_seconds", payload.get("cooldown"))
+    if raw_cd is not None:
         try:
-            cooldown_val = int(payload["cooldown_seconds"])
+            cooldown_val = max(0, min(3600, int(raw_cd)))
             db.set_setting("cooldown_seconds", str(cooldown_val))
         except (ValueError, TypeError):
             pass
