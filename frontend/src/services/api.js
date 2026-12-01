@@ -70,7 +70,9 @@ export const api = {
     }),
   syncCentralNow: () => fetchJson('/api/central/sync_now', { method: 'POST' }),
 
-  // Export URL helper
+  // Export URL helpers
   getCsvExportUrl: (cameraId) => `/export/csv${cameraId ? `?camera_id=${cameraId}` : ''}`,
+  getPdfExportUrl: (cameraId) => `/export/pdf${cameraId ? `?camera_id=${cameraId}` : ''}`,
+  getBundleExportUrl: (cameraId) => `/export/bundle${cameraId ? `?camera_id=${cameraId}` : ''}`,
 };
 

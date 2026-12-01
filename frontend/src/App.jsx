@@ -139,6 +139,16 @@ export default function App() {
     toast.info('Downloading incident audit CSV...');
   };
 
+  const handleExportPdf = () => {
+    window.open(api.getPdfExportUrl(selectedCameraId), '_blank');
+    toast.info('Generating PDF audit report...');
+  };
+
+  const handleExportBundle = () => {
+    window.open(api.getBundleExportUrl(selectedCameraId), '_blank');
+    toast.info('Packaging CSV + snapshot images (.zip)...');
+  };
+
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground">
       {/* Top Navigation Bar */}
@@ -151,6 +161,8 @@ export default function App() {
         onOpenGallery={() => setIsGalleryOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onExportCsv={handleExportCsv}
+        onExportPdf={handleExportPdf}
+        onExportBundle={handleExportBundle}
       />
 
       {/* Main Surveillance Workspace */}
@@ -195,6 +207,8 @@ export default function App() {
                 onSelectCamera={(id) => setSelectedCameraId(id)}
                 onClearLogs={handleClearLogs}
                 onExportCsv={handleExportCsv}
+                onExportPdf={handleExportPdf}
+                onExportBundle={handleExportBundle}
                 onViewSnapshot={(url) => setZoomedImageUrl(url)}
                 onOpenAddCamera={() => setIsAddCameraOpen(true)}
               />

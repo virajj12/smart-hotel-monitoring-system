@@ -8,7 +8,8 @@ import {
   ShieldCheck, 
   Plus, 
   Activity, 
-  ExternalLink 
+  ExternalLink,
+  FolderArchive
 } from 'lucide-react';
 import { Card } from './ui/card';
 import { Button } from './ui/button';
@@ -48,6 +49,8 @@ export default function InspectorDock({
   onSelectCamera,
   onClearLogs,
   onExportCsv,
+  onExportPdf,
+  onExportBundle,
   onViewSnapshot,
   onOpenAddCamera,
 }) {
@@ -169,10 +172,30 @@ export default function InspectorDock({
                 size="sm"
                 onClick={onExportCsv}
                 className="h-7 px-2 text-xs gap-1"
-                title="Download CSV report"
+                title="Download CSV report with Snapshot URLs"
               >
                 <FileSpreadsheet className="h-3 w-3" />
                 <span>CSV</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onExportPdf}
+                className="h-7 px-2 text-xs gap-1"
+                title="Download PDF compliance report"
+              >
+                <FileText className="h-3 w-3" />
+                <span>PDF</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onExportBundle}
+                className="h-7 px-2 text-xs gap-1"
+                title="Download ZIP with CSV + Snapshot Images"
+              >
+                <FolderArchive className="h-3 w-3" />
+                <span>ZIP</span>
               </Button>
               <Button
                 variant="outline"

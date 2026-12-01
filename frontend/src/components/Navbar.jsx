@@ -5,6 +5,8 @@ import {
   Image as ImageIcon,
   Settings,
   Download,
+  FileText,
+  FolderArchive,
   Plus,
   Clock,
   Cloud,
@@ -29,6 +31,8 @@ export default function Navbar({
   onOpenGallery,
   onOpenSettings,
   onExportCsv,
+  onExportPdf,
+  onExportBundle,
 }) {
   const [timeStr, setTimeStr] = useState('');
 
@@ -106,9 +110,19 @@ export default function Navbar({
             <span className="hidden lg:inline">Evidence</span>
           </Button>
 
-          <Button variant="outline" size="sm" onClick={onExportCsv} className="hidden md:inline-flex">
+          <Button variant="outline" size="sm" onClick={onExportCsv} className="hidden md:inline-flex" title="Export CSV with Snapshot URLs">
             <Download className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">CSV Audit</span>
+          </Button>
+
+          <Button variant="outline" size="sm" onClick={onExportPdf} className="hidden md:inline-flex" title="Download PDF Compliance Report">
+            <FileText className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">PDF</span>
+          </Button>
+
+          <Button variant="outline" size="sm" onClick={onExportBundle} className="hidden xl:inline-flex" title="Download ZIP (CSV + Snapshot Images)">
+            <FolderArchive className="h-3.5 w-3.5" />
+            <span>Evidence ZIP</span>
           </Button>
 
           <Button
@@ -165,6 +179,14 @@ export default function Navbar({
               <DropdownMenuItem onClick={onExportCsv} className="gap-2">
                 <Download className="h-4 w-4" />
                 <span>Export CSV Audit</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onExportPdf} className="gap-2">
+                <FileText className="h-4 w-4" />
+                <span>Download PDF Report</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onExportBundle} className="gap-2">
+                <FolderArchive className="h-4 w-4" />
+                <span>Export Evidence ZIP</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={onOpenSettings} className="gap-2">

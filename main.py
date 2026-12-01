@@ -38,6 +38,7 @@ except ImportError:
 import csv
 import io
 import json
+import zipfile
 import urllib.request
 import urllib.parse
 import mimetypes
@@ -76,8 +77,9 @@ app.add_middleware(
 templates = Jinja2Templates(directory="templates")
 
 # Folder to save snapshot images for emails & dashboard
-os.makedirs("snapshots", exist_ok=True)
-app.mount("/snapshots", StaticFiles(directory="snapshots"), name="snapshots")
+SNAPSHOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snapshots")
+os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+app.mount("/snapshots", StaticFiles(directory=SNAPSHOT_DIR), name="snapshots")
 
 # Mount dedicated React UI static build assets
 FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "frontend", "dist")
@@ -880,28 +882,52 @@ def get_system_info():
     })
 
 
-# ── CSV Export & Reporting ───────────────────────────────────────────
+# ── CSV, ZIP Bundle & PDF Export ──────────────────────────────────────
 
-@app.get("/export/csv")
-def export_violations_csv(camera_id: Optional[str] = None):
-    """Export violation history as a downloadable CSV spreadsheet."""
+
+def _resolve_local_snapshot_file(snapshot_path: str | None) -> str | None:
+    """Resolve an existing snapshot image path on disk."""
+    if not snapshot_path:
+        return None
+    if os.path.isfile(snapshot_path):
+        return snapshot_path
+    fname = os.path.basename(snapshot_path)
+    candidate = os.path.join(SNAPSHOT_DIR, fname)
+    return candidate if os.path.isfile(candidate) else None
+
+
+def _build_export_payload(request: Request, camera_id: Optional[str] = None, include_local_bundle_col: bool = False):
+    """Gather violations and build UTF-8 BOM CSV text with public Snapshot URLs."""
     violations = db.get_violations(camera_id=camera_id, limit=5000)
     cam_map = {c["id"]: c["name"] for c in db.list_cameras()}
+    base_url = str(request.base_url).rstrip("/")
 
     output = io.StringIO()
+    output.write("\ufeff")
     writer = csv.writer(output)
-    writer.writerow([
+    headers = [
         "Violation ID", "Camera ID", "Camera Name", "Violation Type",
         "Category", "Timestamp", "AMFV Verified", "AMFV Ratio",
-        "Confidence Score", "Snapshot Path", "Staff Acknowledged"
-    ])
+        "Confidence Score", "Snapshot Path", "Snapshot URL",
+    ]
+    if include_local_bundle_col:
+        headers.append("Bundled Image File")
+    headers.append("Staff Acknowledged")
+    writer.writerow(headers)
 
+    enriched = []
     for v in violations:
         c_id = v.get("camera_id", "")
         c_name = cam_map.get(c_id, c_id)
         label = v.get("label", "")
         cat = "Pest" if label in PESTS else "Hygiene"
-        writer.writerow([
+        snap_path = v.get("snapshot_path") or ""
+        snap_name = os.path.basename(snap_path) if snap_path else ""
+        resolved_file = _resolve_local_snapshot_file(snap_path)
+        snap_url = f"{base_url}/snapshots/{snap_name}" if snap_name else ""
+        bundle_rel = f"snapshots/{snap_name}" if resolved_file else ""
+
+        row = [
             v.get("id"),
             c_id,
             c_name,
@@ -911,14 +937,183 @@ def export_violations_csv(camera_id: Optional[str] = None):
             "Yes" if v.get("amfv_verified") else "No",
             v.get("amfv_ratio"),
             v.get("confidence"),
-            v.get("snapshot_path"),
-            "Yes" if v.get("acknowledged") else "No",
-        ])
+            snap_path,
+            snap_url,
+        ]
+        if include_local_bundle_col:
+            row.append(bundle_rel)
+        row.append("Yes" if v.get("acknowledged") else "No")
+        writer.writerow(row)
 
+        enriched.append({
+            **v,
+            "camera_name": c_name,
+            "category_nice": cat,
+            "snapshot_filename": snap_name,
+            "snapshot_url": snap_url,
+            "resolved_file": resolved_file,
+        })
+
+    return enriched, output.getvalue()
+
+
+@app.get("/export/csv")
+def export_violations_csv(request: Request, camera_id: Optional[str] = None):
+    """Export violation history as a downloadable CSV spreadsheet with Snapshot URLs."""
+    _, csv_text = _build_export_payload(request, camera_id=camera_id, include_local_bundle_col=False)
     filename = f"hotel_violations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
     return Response(
-        content=output.getvalue(),
-        media_type="text/csv",
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@app.get("/export/bundle")
+def export_violations_bundle(request: Request, camera_id: Optional[str] = None):
+    """Export a ZIP archive containing violations_audit.csv plus all local snapshot JPEGs."""
+    enriched, csv_text = _build_export_payload(request, camera_id=camera_id, include_local_bundle_col=True)
+    buf = io.BytesIO()
+    added_files = set()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("violations_audit.csv", csv_text.encode("utf-8"))
+        for item in enriched:
+            fpath = item.get("resolved_file")
+            fname = item.get("snapshot_filename")
+            if fpath and fname and fname not in added_files:
+                zf.write(fpath, arcname=f"snapshots/{fname}")
+                added_files.add(fname)
+
+    buf.seek(0)
+    filename = f"hotel_evidence_bundle_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@app.get("/export/pdf")
+def export_violations_pdf(request: Request, camera_id: Optional[str] = None):
+    """Export a multi-page PDF hygiene & pest audit report with embedded snapshot evidence."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    enriched, _ = _build_export_payload(request, camera_id=camera_id, include_local_bundle_col=False)
+    hotel_name = db.get_setting("hotel_name", "Smart Hotel Kitchen") or "Smart Hotel Kitchen"
+    total_cnt = len(enriched)
+    pest_cnt = sum(1 for v in enriched if v["category_nice"] == "Pest")
+    hyg_cnt = total_cnt - pest_cnt
+    ack_cnt = sum(1 for v in enriched if v.get("acknowledged"))
+
+    page_w, page_h = 1240, 1754
+    font_cache: dict[tuple[int, bool], ImageFont.ImageFont] = {}
+
+    def _font(size: int, bold: bool = False):
+        key = (size, bold)
+        if key not in font_cache:
+            candidates = (
+                ["C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+                if bold
+                else ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+            )
+            loaded = None
+            for fp in candidates:
+                if os.path.isfile(fp):
+                    try:
+                        loaded = ImageFont.truetype(fp, size=size)
+                        break
+                    except Exception:
+                        pass
+            font_cache[key] = loaded or ImageFont.load_default()
+        return font_cache[key]
+
+    pages: list[Image.Image] = []
+
+    def _new_page(subtitle: str):
+        pg = Image.new("RGB", (page_w, page_h), (255, 255, 255))
+        dr = ImageDraw.Draw(pg)
+        dr.rectangle([0, 0, page_w, 128], fill=(15, 23, 42))
+        dr.text((52, 26), "SMART HOTEL MONITORING SYSTEM - AUDIT REPORT", fill=(255, 255, 255), font=_font(28, True))
+        dr.text((52, 74), f"{hotel_name}  |  {subtitle}  |  Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", fill=(148, 163, 184), font=_font(18, False))
+        pages.append(pg)
+        return pg, dr
+
+    pg1, dr1 = _new_page("Executive Compliance Summary")
+    kpis = [
+        ("TOTAL INCIDENTS", str(total_cnt), (15, 23, 42)),
+        ("PEST INCURSIONS", str(pest_cnt), (220, 38, 38)),
+        ("HYGIENE BREACHES", str(hyg_cnt), (217, 119, 6)),
+        ("REVIEWED", f"{ack_cnt} / {total_cnt}", (5, 150, 105)),
+    ]
+    box_w = 264
+    gap = 24
+    for idx, (label, val, accent) in enumerate(kpis):
+        x0 = 52 + idx * (box_w + gap)
+        y0 = 160
+        dr1.rounded_rectangle([x0, y0, x0 + box_w, y0 + 104], radius=10, fill=(248, 250, 252), outline=(226, 232, 240), width=2)
+        dr1.text((x0 + 18, y0 + 18), label, fill=(100, 116, 139), font=_font(15, True))
+        dr1.text((x0 + 18, y0 + 48), val, fill=accent, font=_font(32, True))
+
+    dr1.text((52, 298), "Recent Confirmed Incidents", fill=(15, 23, 42), font=_font(22, True))
+    table_y = 340
+    dr1.rectangle([52, table_y, page_w - 52, table_y + 40], fill=(241, 245, 249))
+    cols = [("ID", 64), ("Timestamp", 130), ("Camera", 330), ("Violation", 520), ("Cat", 700), ("Conf", 805), ("Snapshot URL / File", 895)]
+    for cname, cx in cols:
+        dr1.text((cx, table_y + 10), cname, fill=(51, 65, 85), font=_font(16, True))
+
+    y = table_y + 46
+    for v in enriched[:24]:
+        if y > page_h - 90:
+            break
+        dr1.line([(52, y + 38), (page_w - 52, y + 38)], fill=(226, 232, 240), width=1)
+        row_vals = [
+            (str(v.get("id", "")), 64),
+            (str(v.get("timestamp", ""))[:19], 130),
+            (str(v.get("camera_name", ""))[:16], 330),
+            (str(v.get("label", "")).replace("_", " ").upper()[:15], 520),
+            (v["category_nice"], 700),
+            (f"{round(float(v.get('confidence') or 0) * 100)}%", 805),
+            ((v.get("snapshot_filename") or "N/A")[:34], 895),
+        ]
+        for text_val, cx in row_vals:
+            dr1.text((cx, y + 8), text_val, fill=(30, 41, 59), font=_font(15, False))
+        y += 42
+
+    # Photographic evidence pages (up to 24 snapshots, 6 per page)
+    with_images = [v for v in enriched if v.get("resolved_file")][:24]
+    for offset in range(0, len(with_images), 6):
+        chunk = with_images[offset:offset + 6]
+        pg_e, dr_e = _new_page(f"Photographic Evidence ({offset + 1}-{offset + len(chunk)})")
+        card_w, card_h = 550, 455
+        for i, item in enumerate(chunk):
+            col = i % 2
+            row_idx = i // 2
+            cx = 52 + col * (card_w + 36)
+            cy = 162 + row_idx * (card_h + 26)
+            dr_e.rounded_rectangle([cx, cy, cx + card_w, cy + card_h], radius=10, fill=(248, 250, 252), outline=(203, 213, 225), width=2)
+            try:
+                with Image.open(item["resolved_file"]) as im:
+                    thumb = im.convert("RGB")
+                    thumb.thumbnail((card_w - 24, 320))
+                    tx = cx + (card_w - thumb.width) // 2
+                    ty = cy + 12
+                    pg_e.paste(thumb, (tx, ty))
+            except Exception:
+                dr_e.text((cx + 24, cy + 140), "Image unreadable", fill=(220, 38, 38), font=_font(18, False))
+
+            cap_y = cy + 344
+            title = f"#{item.get('id')} {str(item.get('label', '')).replace('_', ' ').upper()} ({round(float(item.get('confidence') or 0) * 100)}%)"
+            dr_e.text((cx + 16, cap_y), title[:44], fill=(15, 23, 42), font=_font(18, True))
+            dr_e.text((cx + 16, cap_y + 28), f"{item.get('camera_name')} | {item.get('timestamp')}", fill=(71, 85, 105), font=_font(15, False))
+            dr_e.text((cx + 16, cap_y + 54), (item.get("snapshot_url") or "")[:58], fill=(37, 99, 235), font=_font(13, False))
+
+    pdf_buf = io.BytesIO()
+    pages[0].save(pdf_buf, format="PDF", save_all=True, append_images=pages[1:], resolution=150.0)
+    pdf_buf.seek(0)
+    filename = f"hotel_audit_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+    return Response(
+        content=pdf_buf.getvalue(),
+        media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
