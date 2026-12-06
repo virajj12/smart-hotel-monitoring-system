@@ -122,14 +122,28 @@ def _has_nvidia_gpu() -> bool:
 
 
 def _probe_torch_cuda(python_exe: str | None = None) -> tuple[bool, str]:
-    """Check CUDA status in a fresh subprocess so freshly installed wheels are reflected."""
+    """Verify both PyTorch CUDA availability and torchvision CUDA ops (torchvision::nms)."""
     exe = python_exe or sys.executable
+    probe_code = (
+        "import torch, torchvision\n"
+        "cuda_ok = int(torch.cuda.is_available())\n"
+        "nms_ok = 0\n"
+        "if cuda_ok:\n"
+        "  try:\n"
+        "    b = torch.tensor([[0.0, 0.0, 10.0, 10.0]], device='cuda')\n"
+        "    s = torch.tensor([0.9], device='cuda')\n"
+        "    torchvision.ops.nms(b, s, 0.5)\n"
+        "    nms_ok = 1\n"
+        "  except Exception:\n"
+        "    nms_ok = 0\n"
+        "print(f'{int(cuda_ok and nms_ok)} {torch.__version__} | tv={torchvision.__version__} | nms_cuda={nms_ok}')\n"
+    )
     try:
         res = subprocess.run(
-            [exe, "-c", "import torch; print(int(torch.cuda.is_available()), torch.__version__)"],
+            [exe, "-c", probe_code],
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=20,
         )
         if res.returncode == 0 and res.stdout.strip():
             parts = res.stdout.strip().splitlines()[-1].split(" ", 1)
@@ -194,12 +208,23 @@ def sync_dependencies(force: bool = False) -> None:
 
     if has_nvidia:
         ordered_candidates = _ordered_cuda_candidates(driver_cuda)
+        # If torch already has a +cuXXX tag (e.g. torchvision was CPU-only), try that exact index first.
+        matched_tag = next((t for t, _ in CUDA_INDEX_CANDIDATES if t in torch_ver), "")
+        if matched_tag:
+            matched_url = f"https://download.pytorch.org/whl/{matched_tag}"
+            ordered_candidates = ((matched_tag, matched_url),) + tuple(
+                c for c in ordered_candidates if c[0] != matched_tag
+            )
+
         if not cuda_ok:
             drv_str = f"CUDA {driver_cuda[0]}.{driver_cuda[1]}" if driver_cuda else "unknown driver CUDA"
-            print(f"{CYAN}[GPU] Installing CUDA PyTorch ({drv_str}, Python {curr_py})...{RESET}")
+            print(f"{CYAN}[GPU] Installing paired CUDA torch + torchvision ({drv_str}, Python {curr_py})...{RESET}")
             for tag, index_url in ordered_candidates:
-                print(f"{CYAN}[GPU] Trying PyTorch CUDA wheels ({tag})...{RESET}")
-                if _run_pkg_install(uv_exe, ["--upgrade", "torch", "torchvision", "--index-url", index_url]):
+                print(f"{CYAN}[GPU] Trying PyTorch + torchvision CUDA wheels ({tag})...{RESET}")
+                if _run_pkg_install(
+                    uv_exe,
+                    ["--upgrade", "--force-reinstall", "torch", "torchvision", "--index-url", index_url],
+                ):
                     cuda_ok, torch_ver = _probe_torch_cuda()
                     if cuda_ok:
                         chosen_cuda_index = index_url
@@ -208,15 +233,14 @@ def sync_dependencies(force: bool = False) -> None:
 
             if not cuda_ok and uv_exe:
                 print(f"{CYAN}[GPU] Trying uv --torch-backend=auto fallback...{RESET}")
-                if _run_pkg_install(uv_exe, ["--torch-backend=auto", "--upgrade", "torch", "torchvision"]):
+                if _run_pkg_install(uv_exe, ["--torch-backend=auto", "--upgrade", "--reinstall-package", "torchvision", "torch", "torchvision"]):
                     cuda_ok, torch_ver = _probe_torch_cuda()
                     if cuda_ok:
                         extra_req_args = ["--torch-backend=auto"]
         else:
-            print(f"{GREEN}[GPU] CUDA-enabled PyTorch is already active ({torch_ver}).{RESET}")
-            cuda_tag_match = next((t for t, _ in CUDA_INDEX_CANDIDATES if t in torch_ver), "")
-            if cuda_tag_match:
-                chosen_cuda_index = f"https://download.pytorch.org/whl/{cuda_tag_match}"
+            print(f"{GREEN}[GPU] CUDA torch + torchvision verified active ({torch_ver}).{RESET}")
+            if matched_tag:
+                chosen_cuda_index = f"https://download.pytorch.org/whl/{matched_tag}"
                 extra_req_args = ["--extra-index-url", chosen_cuda_index]
             elif uv_exe:
                 extra_req_args = ["--torch-backend=auto"]
@@ -228,12 +252,12 @@ def sync_dependencies(force: bool = False) -> None:
 
     if has_nvidia:
         cuda_ok, torch_ver = _probe_torch_cuda()
-        # Guard against ultralytics/pip overwriting CUDA torch back to CPU torch during -r requirements.txt
+        # Guard against ultralytics/pip overwriting CUDA torch or torchvision back to CPU wheels
         if not cuda_ok and chosen_cuda_index:
-            print(f"{YELLOW}[!] PyTorch reverted to '{torch_ver}' during requirements sync; restoring CUDA wheels...{RESET}")
+            print(f"{YELLOW}[!] PyTorch/torchvision reverted ({torch_ver}); restoring paired CUDA wheels...{RESET}")
             _run_pkg_install(
                 uv_exe,
-                ["--force-reinstall", "--no-deps", "torch", "torchvision", "--index-url", chosen_cuda_index],
+                ["--upgrade", "--force-reinstall", "--no-deps", "torch", "torchvision", "--index-url", chosen_cuda_index],
             )
             cuda_ok, torch_ver = _probe_torch_cuda()
 
@@ -266,13 +290,21 @@ def detect_hardware_summary(device_override: str = "") -> str:
         import torch
 
         if torch.cuda.is_available():
+            import torchvision
+
             best_idx = max(
                 range(torch.cuda.device_count()),
                 key=lambda idx: torch.cuda.get_device_properties(idx).total_memory,
             )
             props = torch.cuda.get_device_properties(best_idx)
-            fp16_note = "FP16 Tensor Core" if props.major >= 7 else "FP32"
-            return f"NVIDIA CUDA GPU {best_idx}: {props.name} ({fp16_note})"
+            try:
+                b = torch.tensor([[0.0, 0.0, 10.0, 10.0]], device=f"cuda:{best_idx}")
+                s = torch.tensor([0.9], device=f"cuda:{best_idx}")
+                torchvision.ops.nms(b, s, 0.5)
+                fp16_note = "FP16 Tensor Core" if props.major >= 7 else "FP32"
+                return f"NVIDIA CUDA GPU {best_idx}: {props.name} ({fp16_note})"
+            except Exception:
+                pass
         mps_backend = getattr(torch.backends, "mps", None)
         if mps_backend and mps_backend.is_available():
             return "Apple Silicon MPS GPU"

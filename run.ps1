@@ -9,15 +9,51 @@
     and launches the server.
 #>
 
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding=$false)]
 param(
     [string]$HostAddress = "0.0.0.0",
     [int]$Port = 8000,
     [string]$Device = "auto",
     [switch]$NoBrowser,
     [switch]$Reload,
-    [switch]$Install
+    [switch]$Install,
+    [Parameter(ValueFromRemainingArguments=$true)]
+    [string[]]$ExtraArgs = @()
 )
+
+# Accept UNIX-style double-dash flags (e.g. `.\run.ps1 --install --no-browser`)
+$ForwardExtras = @()
+for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
+    $arg = $ExtraArgs[$i]
+    switch ($arg.ToLower()) {
+        "--install" { $Install = $true }
+        "--force-sync-deps" { $Install = $true }
+        "--no-browser" { $NoBrowser = $true }
+        "--reload" { $Reload = $true }
+        "--host" {
+            if ($i + 1 -lt $ExtraArgs.Count) {
+                $i++
+                $HostAddress = $ExtraArgs[$i]
+            }
+        }
+        "--port" {
+            if ($i + 1 -lt $ExtraArgs.Count) {
+                $i++
+                $Port = [int]$ExtraArgs[$i]
+            }
+        }
+        "--device" {
+            if ($i + 1 -lt $ExtraArgs.Count) {
+                $i++
+                $Device = $ExtraArgs[$i]
+            }
+        }
+        default { $ForwardExtras += $arg }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($HostAddress) -or $HostAddress.StartsWith("-")) {
+    $HostAddress = "0.0.0.0"
+}
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -112,6 +148,7 @@ $RunArgs = @("run.py", "--host", $HostAddress, "--port", $Port)
 if ($Device -and $Device.ToLower() -ne "auto") { $RunArgs += @("--device", $Device) }
 if ($NoBrowser) { $RunArgs += "--no-browser" }
 if ($Reload) { $RunArgs += "--reload" }
+if ($ForwardExtras.Count -gt 0) { $RunArgs += $ForwardExtras }
 
 Write-Host "[+] Launching Edge Server via $PythonExe..." -ForegroundColor Green
 & $PythonExe @RunArgs

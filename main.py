@@ -124,6 +124,8 @@ def _probe_compute_hardware() -> dict:
     """Detect available GPU/iGPU/NPU compute backends across Windows, Linux, and macOS."""
     info = {
         "cuda": False,
+        "cuda_nms_ok": False,
+        "cuda_error": "",
         "cuda_device": "0",
         "cuda_name": "",
         "cuda_fp16": False,
@@ -139,8 +141,8 @@ def _probe_compute_hardware() -> dict:
         import torch
 
         info["torch_ver"] = str(torch.__version__)
-        info["cuda"] = bool(torch.cuda.is_available())
-        if info["cuda"] and torch.cuda.device_count() > 0:
+        cuda_avail = bool(torch.cuda.is_available())
+        if cuda_avail and torch.cuda.device_count() > 0:
             # Prefer highest-VRAM discrete CUDA GPU when multiple CUDA adapters exist
             best_idx = max(
                 range(torch.cuda.device_count()),
@@ -151,9 +153,22 @@ def _probe_compute_hardware() -> dict:
             info["cuda_name"] = str(props.name)
             info["cuda_fp16"] = props.major >= 7  # Volta/Turing/Ampere+ (e.g. RTX 20/30/40xx)
             try:
-                torch.backends.cudnn.benchmark = True
-            except Exception:
-                pass
+                import torchvision
+
+                b = torch.tensor([[0.0, 0.0, 10.0, 10.0]], device=f"cuda:{best_idx}")
+                s = torch.tensor([0.9], device=f"cuda:{best_idx}")
+                torchvision.ops.nms(b, s, 0.5)
+                info["cuda_nms_ok"] = True
+                info["cuda"] = True
+                try:
+                    torch.backends.cudnn.benchmark = True
+                except Exception:
+                    pass
+            except Exception as nms_exc:
+                info["cuda_nms_ok"] = False
+                info["cuda_error"] = f"torchvision CUDA NMS unavailable ({nms_exc})"
+                info["nvidia_smi"] = True
+                info["nvidia_gpu_name"] = str(props.name)
         mps_backend = getattr(torch.backends, "mps", None)
         info["mps"] = bool(mps_backend and mps_backend.is_available())
     except Exception:
@@ -210,10 +225,16 @@ def _select_edge_model() -> tuple[YOLO, str, str, dict]:
     cuda_warning = ""
     if hw.get("nvidia_smi") and not hw["cuda"]:
         gpu_hint = hw.get("nvidia_gpu_name") or "NVIDIA GPU"
-        cuda_warning = (
-            f"{gpu_hint} detected, but PyTorch is CPU-only ({hw['torch_ver']}) on Python "
-            f"{sys.version_info.major}.{sys.version_info.minor}. Run 'run.bat --install' to enable CUDA."
-        )
+        if hw.get("cuda_error"):
+            cuda_warning = (
+                f"{gpu_hint} detected, but torchvision lacks CUDA support ({hw['cuda_error']}). "
+                "Run 'run.bat --install' or '.\\run.ps1 --install' to reinstall paired CUDA torchvision."
+            )
+        else:
+            cuda_warning = (
+                f"{gpu_hint} detected, but PyTorch is CPU-only ({hw['torch_ver']}) on Python "
+                f"{sys.version_info.major}.{sys.version_info.minor}. Run 'run.bat --install' or '.\\run.ps1 --install' to enable CUDA."
+            )
         print(f"⚠️ {cuda_warning}")
 
     # Tuple layout: (path_str, label, target_dev, is_exported, use_half, device_label)
@@ -238,7 +259,8 @@ def _select_edge_model() -> tuple[YOLO, str, str, dict]:
     ov_devs = hw["ov_devices"]
     has_ov_gpu = any(d.upper().startswith("GPU") for d in ov_devs)
     has_ov_npu = any(d.upper().startswith("NPU") for d in ov_devs)
-    prefer_ov = bool(ov_devs) and (not hw["cuda"] or env_device in {"xpu", "npu"}) and env_device != "cpu"
+    # Queue OpenVINO whenever available (either primary when CUDA absent/broken, or fallback if CUDA candidate fails)
+    prefer_ov = bool(ov_devs) and env_device != "cpu"
 
     if prefer_ov:
         if not _is_export_fresh(ov_dir, pt_file) and os.path.isfile(pt_file):
