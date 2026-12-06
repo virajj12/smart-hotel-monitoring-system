@@ -105,25 +105,68 @@ def _is_export_fresh(export_path: str, pt_path: str) -> bool:
         return False
 
 
+def _find_nvidia_smi() -> str | None:
+    """Locate nvidia-smi on PATH or standard Windows NVIDIA driver locations."""
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        return smi
+    if os.name == "nt":
+        for candidate in (
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
+        ):
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
 def _probe_compute_hardware() -> dict:
     """Detect available GPU/iGPU/NPU compute backends across Windows, Linux, and macOS."""
-    info = {"cuda": False, "mps": False, "ov_devices": [], "nvidia_smi": False, "torch_ver": "unknown"}
+    info = {
+        "cuda": False,
+        "cuda_device": "0",
+        "cuda_name": "",
+        "cuda_fp16": False,
+        "tensorrt": importlib.util.find_spec("tensorrt") is not None,
+        "mps": False,
+        "ov_devices": [],
+        "ov_gpu_name": "",
+        "nvidia_smi": False,
+        "nvidia_gpu_name": "",
+        "torch_ver": "unknown",
+    }
     try:
         import torch
 
         info["torch_ver"] = str(torch.__version__)
         info["cuda"] = bool(torch.cuda.is_available())
+        if info["cuda"] and torch.cuda.device_count() > 0:
+            # Prefer highest-VRAM discrete CUDA GPU when multiple CUDA adapters exist
+            best_idx = max(
+                range(torch.cuda.device_count()),
+                key=lambda idx: torch.cuda.get_device_properties(idx).total_memory,
+            )
+            props = torch.cuda.get_device_properties(best_idx)
+            info["cuda_device"] = str(best_idx)
+            info["cuda_name"] = str(props.name)
+            info["cuda_fp16"] = props.major >= 7  # Volta/Turing/Ampere+ (e.g. RTX 20/30/40xx)
+            try:
+                torch.backends.cudnn.benchmark = True
+            except Exception:
+                pass
         mps_backend = getattr(torch.backends, "mps", None)
         info["mps"] = bool(mps_backend and mps_backend.is_available())
     except Exception:
         pass
 
     if not info["cuda"]:
-        smi = shutil.which("nvidia-smi")
+        smi = _find_nvidia_smi()
         if smi:
             try:
                 res = subprocess.run([smi, "-L"], capture_output=True, text=True, timeout=3)
-                info["nvidia_smi"] = res.returncode == 0 and bool(res.stdout.strip())
+                if res.returncode == 0 and res.stdout.strip():
+                    info["nvidia_smi"] = True
+                    info["nvidia_gpu_name"] = res.stdout.strip().splitlines()[0].strip()
             except Exception:
                 pass
 
@@ -131,85 +174,129 @@ def _probe_compute_hardware() -> dict:
         try:
             import openvino as ov
 
-            info["ov_devices"] = list(ov.Core().available_devices)
+            core = ov.Core()
+            devs = list(core.available_devices)
+            info["ov_devices"] = devs
+            gpu_dev = next((d for d in devs if d.upper().startswith("GPU")), None)
+            if gpu_dev:
+                try:
+                    info["ov_gpu_name"] = str(core.get_property(gpu_dev, "FULL_DEVICE_NAME"))
+                except Exception:
+                    info["ov_gpu_name"] = "Intel Integrated GPU"
         except Exception:
             info["ov_devices"] = []
     return info
 
 
-def _select_edge_model() -> tuple[YOLO, str, str]:
+def _select_edge_model() -> tuple[YOLO, str, str, dict]:
     """
     Universally select and warm up the fastest compatible model + device:
       1. SHMS_MODEL_PATH / SHMS_DEVICE overrides (if set)
-      2. NVIDIA CUDA GPU -> best.pt on device='0'
+      2. NVIDIA CUDA GPU -> TensorRT best.engine (if ready) or best.pt FP16 on discrete CUDA GPU
       3. Apple Silicon GPU -> best.pt on device='mps'
-      4. Intel iGPU/NPU (via OpenVINO) -> best_openvino_model on 'xpu'/'npu' (auto-exported if needed)
+      4. OpenVINO (Intel iGPU/NPU/CPU) -> best_openvino_model on 'xpu'/'npu'/'cpu'
       5. Universal fallback -> best.pt on device='cpu'
     """
     base_dir = os.path.dirname(os.path.abspath(__file__))
     pt_file = os.path.join(base_dir, "best.pt")
     pt_ref = pt_file if os.path.isfile(pt_file) else "best.pt"
     ov_dir = os.path.join(base_dir, "best_openvino_model")
+    trt_file = os.path.join(base_dir, "best.engine")
 
     env_model = os.environ.get("SHMS_MODEL_PATH", "").strip()
     env_device = os.environ.get("SHMS_DEVICE", "").strip()
     hw = _probe_compute_hardware()
 
+    cuda_warning = ""
     if hw.get("nvidia_smi") and not hw["cuda"]:
-        print(
-            f"⚠️ NVIDIA GPU detected by nvidia-smi, but PyTorch is CPU-only ({hw['torch_ver']}) on Python {sys.version_info.major}.{sys.version_info.minor}!\n"
-            "   Your GTX/RTX GPU is NOT being used. Run 'run.bat --install' (Python 3.11/3.12 recommended) to enable CUDA acceleration."
+        gpu_hint = hw.get("nvidia_gpu_name") or "NVIDIA GPU"
+        cuda_warning = (
+            f"{gpu_hint} detected, but PyTorch is CPU-only ({hw['torch_ver']}) on Python "
+            f"{sys.version_info.major}.{sys.version_info.minor}. Run 'run.bat --install' to enable CUDA."
         )
+        print(f"⚠️ {cuda_warning}")
 
-    candidates: list[tuple[str, str, str, bool]] = []
+    # Tuple layout: (path_str, label, target_dev, is_exported, use_half, device_label)
+    candidates: list[tuple[str, str, str, bool, bool, str]] = []
 
     if env_model:
-        candidates.append((env_model, os.path.basename(env_model) or env_model, env_device or ("0" if hw["cuda"] else "cpu"), env_model != pt_ref))
+        t_dev = env_device or (hw["cuda_device"] if hw["cuda"] else "cpu")
+        t_half = hw["cuda"] and hw["cuda_fp16"] and t_dev not in {"cpu", "xpu", "npu", "mps"}
+        candidates.append((env_model, os.path.basename(env_model) or env_model, t_dev, env_model != pt_ref, t_half, f"Override ({t_dev})"))
 
     if hw["cuda"] and env_device != "cpu":
-        candidates.append((pt_ref, "best.pt", env_device or "0", False))
+        cuda_dev = env_device or hw["cuda_device"]
+        cuda_half = hw["cuda_fp16"] and cuda_dev not in {"cpu", "xpu", "npu", "mps"}
+        cuda_tag = "CUDA FP16" if cuda_half else "CUDA FP32"
+        cuda_label = f"{hw['cuda_name'] or 'NVIDIA CUDA'} ({cuda_tag})"
+        if hw["tensorrt"] and _is_export_fresh(trt_file, pt_file):
+            candidates.append((trt_file, "best.engine", cuda_dev, True, cuda_half, f"{hw['cuda_name'] or 'NVIDIA'} (TensorRT)"))
+        candidates.append((pt_ref, "best.pt", cuda_dev, False, cuda_half, cuda_label))
     elif hw["mps"] and env_device != "cpu":
-        candidates.append((pt_ref, "best.pt", env_device or "mps", False))
+        candidates.append((pt_ref, "best.pt", env_device or "mps", False, False, "Apple Silicon MPS GPU"))
 
     ov_devs = hw["ov_devices"]
     has_ov_gpu = any(d.upper().startswith("GPU") for d in ov_devs)
     has_ov_npu = any(d.upper().startswith("NPU") for d in ov_devs)
-    prefer_ov = bool(ov_devs) and (has_ov_gpu or has_ov_npu or os.environ.get("SHMS_PREFER_OPENVINO") == "1" or env_device in {"xpu", "npu"})
+    prefer_ov = bool(ov_devs) and (not hw["cuda"] or env_device in {"xpu", "npu"}) and env_device != "cpu"
 
-    if prefer_ov and not hw["cuda"] and env_device != "cpu":
+    if prefer_ov:
         if not _is_export_fresh(ov_dir, pt_file) and os.path.isfile(pt_file):
             try:
-                print("⚙️ Exporting fresh OpenVINO model from best.pt for Intel acceleration...")
+                print("⚙️ Exporting fresh OpenVINO model from best.pt for OpenVINO acceleration...")
                 YOLO(pt_file).export(format="openvino", half=True, dynamic=False, imgsz=640)
             except Exception as exc:
                 print(f"⚠️ OpenVINO auto-export skipped ({exc}); using best.pt.")
 
         if _is_export_fresh(ov_dir, pt_file):
-            ov_target = env_device or ("xpu" if has_ov_gpu else ("npu" if has_ov_npu else "cpu"))
-            candidates.append((ov_dir, "best_openvino_model", ov_target, True))
+            ov_target = env_device if env_device in {"xpu", "npu", "cpu"} else ("xpu" if has_ov_gpu else ("npu" if has_ov_npu else "cpu"))
+            if ov_target == "xpu":
+                ov_desc = f"{hw['ov_gpu_name'] or 'Intel iGPU'} (OpenVINO xpu)"
+            elif ov_target == "npu":
+                ov_desc = "Intel NPU (OpenVINO npu)"
+            else:
+                ov_desc = "CPU (OpenVINO FP16)"
+            candidates.append((ov_dir, "best_openvino_model", ov_target, True, False, ov_desc))
             if ov_target != "cpu":
-                candidates.append((ov_dir, "best_openvino_model", "cpu", True))
+                candidates.append((ov_dir, "best_openvino_model", "cpu", True, False, "CPU (OpenVINO FP16)"))
 
-    candidates.append((pt_ref, "best.pt", env_device if env_device in {"cpu", "0", "mps"} else "cpu", False))
+    candidates.append((pt_ref, "best.pt", env_device if env_device in {"cpu", "0", "mps"} else "cpu", False, False, "CPU (PyTorch)"))
 
-    dummy_frame = np.zeros((320, 320, 3), dtype=np.uint8)
-    for path_str, label, target_dev, is_exported in candidates:
+    dummy_frame = np.zeros((640, 640, 3), dtype=np.uint8)
+    for path_str, label, target_dev, is_exported, use_half, dev_label in candidates:
         try:
             loaded = YOLO(path_str, task="detect") if is_exported else YOLO(path_str)
-            loaded(dummy_frame, device=target_dev, verbose=False)
-            print(f"✅ YOLO model '{label}' initialized cleanly on device '{target_dev}'.")
-            return loaded, label, target_dev
+            infer_kw = {"device": target_dev, "imgsz": 640, "verbose": False}
+            if use_half:
+                infer_kw["half"] = True
+            loaded(dummy_frame, **infer_kw)
+            t_w = time.perf_counter()
+            loaded(dummy_frame, **infer_kw)
+            ms = (time.perf_counter() - t_w) * 1000.0
+            print(f"✅ YOLO model '{label}' ready on {dev_label} (device='{target_dev}', half={use_half}, warmup={ms:.1f}ms).")
+            return loaded, label, target_dev, {
+                "use_half": use_half,
+                "device_label": dev_label,
+                "cuda_warning": cuda_warning,
+            }
         except Exception as exc:
-            print(f"⚠️ Candidate '{label}' (device='{target_dev}') unavailable ({exc}); trying fallback...")
+            print(f"⚠️ Candidate '{label}' (device='{target_dev}', half={use_half}) unavailable ({exc}); trying fallback...")
 
     fallback = YOLO(pt_ref)
-    fallback(dummy_frame, device="cpu", verbose=False)
-    return fallback, "best.pt", "cpu"
+    fallback(dummy_frame, device="cpu", imgsz=640, verbose=False)
+    return fallback, "best.pt", "cpu", {
+        "use_half": False,
+        "device_label": "CPU (PyTorch)",
+        "cuda_warning": cuda_warning,
+    }
 
 
 # Database & AI Model
 db = Database("hotel_monitoring.db")
-model, ACTIVE_MODEL_NAME, ACTIVE_INFER_DEVICE = _select_edge_model()
+model, ACTIVE_MODEL_NAME, ACTIVE_INFER_DEVICE, ACTIVE_COMPUTE_META = _select_edge_model()
+ACTIVE_USE_HALF = bool(ACTIVE_COMPUTE_META.get("use_half", False))
+ACTIVE_HARDWARE_LABEL = str(ACTIVE_COMPUTE_META.get("device_label", ACTIVE_INFER_DEVICE))
+ACTIVE_CUDA_WARNING = str(ACTIVE_COMPUTE_META.get("cuda_warning", ""))
 
 # System tracking
 system_start_time = time.time()
@@ -346,7 +433,12 @@ def on_violation(
 
 
 # Initialize CameraManager with YOLO model and callback
-camera_manager = CameraManager(model=model, on_violation=on_violation, device=ACTIVE_INFER_DEVICE)
+camera_manager = CameraManager(
+    model=model,
+    on_violation=on_violation,
+    device=ACTIVE_INFER_DEVICE,
+    use_half=ACTIVE_USE_HALF,
+)
 
 # Edge-to-Central duplex synchronization manager
 from edge_sync import EdgeSyncManager
@@ -890,6 +982,9 @@ def get_system_info():
     return JSONResponse(content={
         "model": ACTIVE_MODEL_NAME,
         "device": ACTIVE_INFER_DEVICE,
+        "device_label": ACTIVE_HARDWARE_LABEL,
+        "half_precision": ACTIVE_USE_HALF,
+        "cuda_warning": ACTIVE_CUDA_WARNING,
         "uptime_seconds": round(uptime, 1),
         "total_cameras": total_cams,
         "online_cameras": online_cams,

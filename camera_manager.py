@@ -47,6 +47,7 @@ class CameraStream:
         source_type: str = "rtsp",
         device: Optional[str] = None,
         mirror: Optional[bool] = None,
+        use_half: bool = False,
     ):
         self.camera_id = camera_id
         self.name = name
@@ -57,6 +58,7 @@ class CameraStream:
         self.source_type = source_type
         self.device = device
         self.mirror: bool = (source_type == "webcam") if mirror is None else bool(mirror)
+        self.use_half: bool = bool(use_half)
 
         # State flags
         self.enabled: bool = False
@@ -68,6 +70,9 @@ class CameraStream:
         # Frame buffer (thread-safe)
         self._latest_frame: Optional[np.ndarray] = None
         self._annotated_frame: Optional[np.ndarray] = None
+        self._frame_seq: int = 0
+        self._encoded_seq: int = -1
+        self._encoded_jpeg: Optional[bytes] = None
         self._frame_lock = threading.Lock()
 
         # FPS tracking
@@ -154,8 +159,17 @@ class CameraStream:
         source = self._get_capture_source()
         self.cap = cv2.VideoCapture(source)
 
-        if self.source_type == "rtsp" and self.cap.isOpened():
-            self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        if self.source_type == "webcam" and os.name == "nt" and not self.cap.isOpened():
+            self.cap.release()
+            self.cap = cv2.VideoCapture(source, cv2.CAP_DSHOW)
+
+        if self.cap.isOpened():
+            if self.source_type == "rtsp":
+                self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            elif self.source_type == "webcam":
+                self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+                self.cap.set(cv2.CAP_PROP_FPS, 30)
 
         if not self.cap.isOpened():
             print(f"[Camera {self.camera_id}] Failed to open source: {source}")
@@ -207,17 +221,25 @@ class CameraStream:
             }
             if self.device:
                 infer_kwargs["device"] = self.device
+            if self.use_half:
+                infer_kwargs["half"] = True
             try:
                 results = self.model(frame, **infer_kwargs)
             except Exception as exc:
-                if self.device and self.device != "cpu":
+                if self.use_half:
+                    print(f"[Camera {self.camera_id}] FP16 half precision unsupported ({exc}); switching to FP32.")
+                    self.use_half = False
+                    infer_kwargs.pop("half", None)
+                    results = self.model(frame, **infer_kwargs)
+                elif self.device and self.device != "cpu":
                     print(f"[Camera {self.camera_id}] Device '{self.device}' error ({exc}); failing over to CPU.")
                     self.device = "cpu"
                     infer_kwargs["device"] = "cpu"
                     results = self.model(frame, **infer_kwargs)
                 else:
                     raise
-            annotated = results[0].plot()
+
+        annotated = results[0].plot()
 
         # Collect detected violations with max confidence per class
         detected: Dict[str, float] = {}
@@ -339,6 +361,7 @@ class CameraStream:
             with self._frame_lock:
                 self._latest_frame = frame
                 self._annotated_frame = annotated
+                self._frame_seq += 1
 
         # Cleanup
         if self.cap is not None:
@@ -372,14 +395,18 @@ class CameraStream:
         self.connected = False
 
     def get_frame(self) -> Optional[bytes]:
-        """Return the latest annotated frame as JPEG bytes."""
+        """Return the latest annotated frame as cached JPEG bytes."""
         with self._frame_lock:
             if self._annotated_frame is None:
                 return None
+            if self._encoded_seq == self._frame_seq and self._encoded_jpeg is not None:
+                return self._encoded_jpeg
             ret, buf = cv2.imencode(".jpg", self._annotated_frame)
             if not ret:
                 return None
-            return buf.tobytes()
+            self._encoded_jpeg = buf.tobytes()
+            self._encoded_seq = self._frame_seq
+            return self._encoded_jpeg
 
     def get_raw_frame(self) -> Optional[np.ndarray]:
         """Return the latest annotated frame (or raw frame if still warming up) as a numpy copy."""
@@ -440,10 +467,11 @@ class CameraStream:
 class CameraManager:
     """Manages all CameraStream instances."""
 
-    def __init__(self, model, on_violation: Callable, device: Optional[str] = None):
+    def __init__(self, model, on_violation: Callable, device: Optional[str] = None, use_half: bool = False):
         self.model = model
         self.on_violation = on_violation
         self.device = device
+        self.use_half = bool(use_half)
         self.cameras: Dict[str, CameraStream] = {}
         self._lock = threading.Lock()
 
@@ -470,6 +498,7 @@ class CameraManager:
             source_type=source_type,
             device=self.device,
             mirror=mirror,
+            use_half=self.use_half,
         )
         stream.start()
 

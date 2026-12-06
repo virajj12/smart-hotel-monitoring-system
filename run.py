@@ -60,15 +60,65 @@ def _find_uv() -> str | None:
     return str(candidate) if candidate.is_file() else None
 
 
-def _has_nvidia_gpu() -> bool:
+def _find_nvidia_smi() -> str | None:
+    """Locate nvidia-smi across PATH and standard Windows driver directories."""
     smi = shutil.which("nvidia-smi")
+    if smi:
+        return smi
+    if os.name == "nt":
+        for candidate in (
+            Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _get_nvidia_gpu_info() -> tuple[bool, tuple[int, int] | None, str]:
+    """Return (has_gpu, driver_cuda_version_tuple, gpu_summary) via nvidia-smi."""
+    smi = _find_nvidia_smi()
     if not smi:
-        return False
+        return False, None, ""
     try:
-        res = subprocess.run([smi, "-L"], capture_output=True, text=True, timeout=5)
-        return res.returncode == 0 and bool(res.stdout.strip())
+        list_res = subprocess.run([smi, "-L"], capture_output=True, text=True, timeout=5)
+        if list_res.returncode != 0 or not list_res.stdout.strip():
+            return False, None, ""
+        gpu_line = list_res.stdout.strip().splitlines()[0].strip()
+
+        cuda_ver = None
+        info_res = subprocess.run([smi], capture_output=True, text=True, timeout=5)
+        if info_res.returncode == 0 and "CUDA Version:" in info_res.stdout:
+            import re
+            m = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", info_res.stdout)
+            if m:
+                cuda_ver = (int(m.group(1)), int(m.group(2)))
+        return True, cuda_ver, gpu_line
     except Exception:
-        return False
+        return False, None, ""
+
+
+def _ordered_cuda_candidates(driver_cuda: tuple[int, int] | None) -> tuple[tuple[str, str], ...]:
+    """Order PyTorch CUDA wheel indexes highest-compatible-first based on driver CUDA version."""
+    if not driver_cuda:
+        return CUDA_INDEX_CANDIDATES
+    max_num = driver_cuda[0] * 10 + driver_cuda[1]
+    compatible = []
+    fallback = []
+    for tag, url in CUDA_INDEX_CANDIDATES:
+        try:
+            tag_num = int(tag.removeprefix("cu"))
+        except ValueError:
+            tag_num = 0
+        if tag_num <= max_num:
+            compatible.append((tag, url))
+        else:
+            fallback.append((tag, url))
+    return tuple(compatible + fallback)
+
+
+def _has_nvidia_gpu() -> bool:
+    return _get_nvidia_gpu_info()[0]
 
 
 def _probe_torch_cuda(python_exe: str | None = None) -> tuple[bool, str]:
@@ -111,7 +161,7 @@ def sync_dependencies(force: bool = False) -> None:
     """Ensure requirements and hardware-matched PyTorch (CUDA vs Intel OpenVINO) are synced."""
     curr_hash = _req_sha256()
     curr_py = f"{sys.version_info.major}.{sys.version_info.minor}"
-    has_nvidia = _has_nvidia_gpu()
+    has_nvidia, driver_cuda, gpu_desc = _get_nvidia_gpu_info()
     cuda_ok, torch_ver = _probe_torch_cuda()
 
     saved_state = {}
@@ -124,48 +174,50 @@ def sync_dependencies(force: bool = False) -> None:
         saved_state = {"req_hash": LEGACY_HASH_FILE.read_text(encoding="utf-8").strip()}
 
     hash_changed = bool(curr_hash) and curr_hash != saved_state.get("req_hash", "")
-    cuda_missing_new_attempt = has_nvidia and not cuda_ok and (
-        saved_state.get("py_ver") != curr_py or saved_state.get("cuda_ready") is None
-    )
+    # Always repair CPU-only PyTorch when an NVIDIA GPU is present so discrete GPUs are never left idle.
+    needs_cuda_repair = has_nvidia and not cuda_ok
 
-    if not force and not hash_changed and not cuda_missing_new_attempt:
-        if has_nvidia and not cuda_ok:
-            print(
-                f"{YELLOW}[WARN] NVIDIA GPU detected, but PyTorch is CPU-only ({torch_ver}) on Python {curr_py}.\n"
-                f"       To use your GTX/RTX GPU, run 'run.bat --install' (Python 3.11/3.12 recommended).{RESET}"
-            )
+    if not force and not hash_changed and not needs_cuda_repair:
         return
 
-    if not force and hash_changed:
+    if needs_cuda_repair and not force and not hash_changed:
+        print(
+            f"{YELLOW}[GPU] Detected {gpu_desc or 'NVIDIA GPU'}, but active PyTorch is '{torch_ver}' (CUDA disabled).{RESET}\n"
+            f"{CYAN}[GPU] Repairing environment with CUDA-enabled PyTorch...{RESET}"
+        )
+    elif not force and hash_changed:
         print(f"{CYAN}[i] requirements.txt updated since last setup; syncing dependencies...{RESET}")
 
     uv_exe = _find_uv()
     extra_req_args: list[str] = []
+    chosen_cuda_index: str | None = None
 
     if has_nvidia:
+        ordered_candidates = _ordered_cuda_candidates(driver_cuda)
         if not cuda_ok:
-            print(f"{CYAN}[GPU] NVIDIA GPU detected (Python {curr_py}). Installing CUDA-enabled PyTorch...{RESET}")
-            # 1) Try uv's automatic PyTorch backend resolver first if uv is available
-            if uv_exe and _run_pkg_install(uv_exe, ["--torch-backend=auto", "--upgrade", "torch", "torchvision"]):
-                cuda_ok, torch_ver = _probe_torch_cuda()
-                if cuda_ok:
-                    extra_req_args = ["--torch-backend=auto"]
+            drv_str = f"CUDA {driver_cuda[0]}.{driver_cuda[1]}" if driver_cuda else "unknown driver CUDA"
+            print(f"{CYAN}[GPU] Installing CUDA PyTorch ({drv_str}, Python {curr_py})...{RESET}")
+            for tag, index_url in ordered_candidates:
+                print(f"{CYAN}[GPU] Trying PyTorch CUDA wheels ({tag})...{RESET}")
+                if _run_pkg_install(uv_exe, ["--upgrade", "torch", "torchvision", "--index-url", index_url]):
+                    cuda_ok, torch_ver = _probe_torch_cuda()
+                    if cuda_ok:
+                        chosen_cuda_index = index_url
+                        extra_req_args = ["--extra-index-url", index_url]
+                        break
 
-            # 2) Fall back across explicit CUDA wheel indexes (handles Python 3.14 -> 3.11)
-            if not cuda_ok:
-                for tag, index_url in CUDA_INDEX_CANDIDATES:
-                    print(f"{CYAN}[GPU] Trying PyTorch CUDA wheels ({tag})...{RESET}")
-                    if _run_pkg_install(uv_exe, ["--upgrade", "torch", "torchvision", "--index-url", index_url]):
-                        cuda_ok, torch_ver = _probe_torch_cuda()
-                        if cuda_ok:
-                            extra_req_args = ["--extra-index-url", index_url]
-                            break
+            if not cuda_ok and uv_exe:
+                print(f"{CYAN}[GPU] Trying uv --torch-backend=auto fallback...{RESET}")
+                if _run_pkg_install(uv_exe, ["--torch-backend=auto", "--upgrade", "torch", "torchvision"]):
+                    cuda_ok, torch_ver = _probe_torch_cuda()
+                    if cuda_ok:
+                        extra_req_args = ["--torch-backend=auto"]
         else:
             print(f"{GREEN}[GPU] CUDA-enabled PyTorch is already active ({torch_ver}).{RESET}")
-            # Preserve CUDA wheel index when resolving ultralytics/requirements
             cuda_tag_match = next((t for t, _ in CUDA_INDEX_CANDIDATES if t in torch_ver), "")
             if cuda_tag_match:
-                extra_req_args = ["--extra-index-url", f"https://download.pytorch.org/whl/{cuda_tag_match}"]
+                chosen_cuda_index = f"https://download.pytorch.org/whl/{cuda_tag_match}"
+                extra_req_args = ["--extra-index-url", chosen_cuda_index]
             elif uv_exe:
                 extra_req_args = ["--torch-backend=auto"]
     else:
@@ -176,13 +228,22 @@ def sync_dependencies(force: bool = False) -> None:
 
     if has_nvidia:
         cuda_ok, torch_ver = _probe_torch_cuda()
+        # Guard against ultralytics/pip overwriting CUDA torch back to CPU torch during -r requirements.txt
+        if not cuda_ok and chosen_cuda_index:
+            print(f"{YELLOW}[!] PyTorch reverted to '{torch_ver}' during requirements sync; restoring CUDA wheels...{RESET}")
+            _run_pkg_install(
+                uv_exe,
+                ["--force-reinstall", "--no-deps", "torch", "torchvision", "--index-url", chosen_cuda_index],
+            )
+            cuda_ok, torch_ver = _probe_torch_cuda()
+
         if cuda_ok:
-            print(f"{GREEN}[+] CUDA PyTorch verified active after install ({torch_ver}).{RESET}")
+            print(f"{GREEN}[+] CUDA PyTorch verified active ({torch_ver}).{RESET}")
         else:
             print(
-                f"{RED}[WARN] NVIDIA GPU detected, but CUDA PyTorch did NOT activate (got '{torch_ver}' on Python {curr_py}).\n"
-                f"       Tip: On Windows, CUDA wheels are best supported on Python 3.11 / 3.12.\n"
-                f"       Delete '.venv' and re-run run.bat / run.ps1 with Python 3.11 or 3.12.{RESET}"
+                f"{RED}[WARN] NVIDIA GPU detected ({gpu_desc}), but CUDA PyTorch did NOT activate ('{torch_ver}' on Python {curr_py}).\n"
+                f"       Your RTX/GTX GPU will NOT accelerate inference until CUDA wheels install.\n"
+                f"       Tip: Check internet connectivity or recreate .venv with Python 3.11/3.12 via 'run.bat --install'.{RESET}"
             )
 
     if req_ok and curr_hash and (BASE_DIR / ".venv").is_dir():
@@ -205,13 +266,21 @@ def detect_hardware_summary(device_override: str = "") -> str:
         import torch
 
         if torch.cuda.is_available():
-            gpu_name = torch.cuda.get_device_name(0)
-            return f"NVIDIA CUDA GPU ({gpu_name})"
+            best_idx = max(
+                range(torch.cuda.device_count()),
+                key=lambda idx: torch.cuda.get_device_properties(idx).total_memory,
+            )
+            props = torch.cuda.get_device_properties(best_idx)
+            fp16_note = "FP16 Tensor Core" if props.major >= 7 else "FP32"
+            return f"NVIDIA CUDA GPU {best_idx}: {props.name} ({fp16_note})"
         mps_backend = getattr(torch.backends, "mps", None)
         if mps_backend and mps_backend.is_available():
             return "Apple Silicon MPS GPU"
     except Exception:
         pass
+
+    has_nvidia, _, gpu_desc = _get_nvidia_gpu_info()
+    nvidia_warn = f" [WARNING: {gpu_desc} idle — CUDA PyTorch not installed!]" if has_nvidia else ""
 
     if importlib.util.find_spec("openvino") is not None:
         try:
@@ -219,14 +288,14 @@ def detect_hardware_summary(device_override: str = "") -> str:
 
             devs = list(ov.Core().available_devices)
             if any(d.upper().startswith("GPU") for d in devs):
-                return f"Intel OpenVINO GPU ({', '.join(devs)})"
+                return f"Intel OpenVINO GPU ({', '.join(devs)}){nvidia_warn}"
             if any(d.upper().startswith("NPU") for d in devs):
-                return f"Intel OpenVINO NPU ({', '.join(devs)})"
-            return f"OpenVINO CPU ({', '.join(devs)})"
+                return f"Intel OpenVINO NPU ({', '.join(devs)}){nvidia_warn}"
+            return f"OpenVINO CPU ({', '.join(devs)}){nvidia_warn}"
         except Exception:
             pass
 
-    return "CPU (PyTorch)"
+    return f"CPU (PyTorch){nvidia_warn}"
 
 
 def print_banner(host: str, port: int, central_url: str, accel_summary: str):

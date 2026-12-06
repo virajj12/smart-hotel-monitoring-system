@@ -81,7 +81,18 @@ export default function Navbar({
                 <span className="text-foreground">{onlineCams > 0 ? `${onlineCams}/${totalCams} Active` : 'No Feed'}</span>
               </span>
               <span className="hidden md:inline">&bull;</span>
-              <span className="hidden md:inline truncate">YOLOv8 + 10-Frame AMFV Consensus</span>
+              <span className="hidden md:inline truncate">
+                {systemInfo?.device_label ? `${systemInfo.device_label}` : 'YOLOv8 + 10-Frame AMFV Consensus'}
+              </span>
+              {systemInfo?.cuda_warning && (
+                <Badge
+                  variant="outline"
+                  className="hidden lg:inline-flex border-amber-500/40 text-amber-300 bg-amber-500/10 text-[10px] shrink-0"
+                  title={systemInfo.cuda_warning}
+                >
+                  NVIDIA GPU Idle
+                </Badge>
+              )}
             </div>
           </div>
         </div>
