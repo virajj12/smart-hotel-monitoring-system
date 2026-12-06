@@ -41,6 +41,7 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
   const [httpUrl, setHttpUrl] = useState('http://127.0.0.1:8080/video');
   const [webcamIndex, setWebcamIndex] = useState('0');
   const [filePath, setFilePath] = useState('demo1.mp4');
+  const [mirror, setMirror] = useState(false);
 
   // Testing & Submit state
   const [testing, setTesting] = useState(false);
@@ -88,7 +89,7 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
     setTestResult(null);
     try {
       const source = constructSourceUrl();
-      const res = await api.testCamera(source, sourceType);
+      const res = await api.testCamera(source, sourceType, mirror);
       setTestResult(res);
     } catch (err) {
       setTestResult({ success: false, error: err.message });
@@ -106,6 +107,7 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
         location: location.trim() || 'Kitchen',
         source_type: sourceType,
         source: constructSourceUrl(),
+        mirror,
         username,
         password,
       };
@@ -144,7 +146,14 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           {/* Source Type Tabs */}
-          <Tabs value={sourceType} onValueChange={(val) => { setSourceType(val); setTestResult(null); }}>
+          <Tabs
+            value={sourceType}
+            onValueChange={(val) => {
+              setSourceType(val);
+              setMirror(val === 'webcam');
+              setTestResult(null);
+            }}
+          >
             <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto sm:h-9 gap-1 sm:gap-0">
               <TabsTrigger value="rtsp">RTSP IP Cam</TabsTrigger>
               <TabsTrigger value="http">HTTP Stream</TabsTrigger>
@@ -263,7 +272,7 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
           )}
 
           {sourceType === 'webcam' && (
-            <div className="space-y-1.5 p-3 rounded-lg border border-border bg-muted/30">
+            <div className="space-y-2 p-3 rounded-lg border border-border bg-muted/30">
               <Label>Webcam Device Index</Label>
               <Input
                 value={webcamIndex}
@@ -276,6 +285,16 @@ export default function AddCameraModal({ isOpen, onClose, onCameraAdded }) {
               </p>
             </div>
           )}
+
+          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none px-1">
+            <input
+              type="checkbox"
+              checked={mirror}
+              onChange={(e) => setMirror(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border accent-primary"
+            />
+            <span>Flip feed horizontally (un-mirror laptop / front webcams)</span>
+          </label>
 
           {sourceType === 'file' && (
             <div className="space-y-1.5 p-3 rounded-lg border border-border bg-muted/30">

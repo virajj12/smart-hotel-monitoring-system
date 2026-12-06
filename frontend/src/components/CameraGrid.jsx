@@ -7,6 +7,7 @@ import {
   Plus,
   Trash2,
   Filter,
+  FlipHorizontal2,
   Camera,
   Activity,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ export default function CameraGrid({
   focusedCamId,
   onToggleFocus,
   onSelectCamera,
+  onToggleMirror,
   onRemoveCamera,
   onOpenAddCamera,
   onAddDemoCamera,
@@ -160,6 +162,12 @@ export default function CameraGrid({
                       <Filter className="h-3.5 w-3.5" />
                       <span>Filter Stats by this Camera</span>
                     </DropdownMenuItem>
+                    {onToggleMirror && (
+                      <DropdownMenuItem onClick={() => onToggleMirror(cam)} className="gap-2 text-xs">
+                        <FlipHorizontal2 className="h-3.5 w-3.5" />
+                        <span>{cam.mirror ? 'Disable Horizontal Flip' : 'Flip Horizontal (Un-mirror)'}</span>
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onClick={() => onRemoveCamera(cam.id)}

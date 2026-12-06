@@ -123,6 +123,21 @@ export default function App() {
     }
   };
 
+  const handleToggleMirror = async (cam) => {
+    const nextMirror = !cam.mirror;
+    try {
+      await api.updateCamera(cam.id, { mirror: nextMirror });
+      await fetchCameras();
+      toast.success(
+        nextMirror
+          ? `Horizontal flip enabled for "${cam.name}"`
+          : `Standard orientation restored for "${cam.name}"`
+      );
+    } catch (err) {
+      toast.error(`Failed to update camera orientation: ${err.message}`);
+    }
+  };
+
   const handleClearLogs = async () => {
     if (!window.confirm('Clear all incident logs for the selected view?')) return;
     try {
@@ -190,6 +205,7 @@ export default function App() {
               focusedCamId={focusedCamId}
               onToggleFocus={(id) => setFocusedCamId(focusedCamId === id ? null : id)}
               onSelectCamera={(id) => setSelectedCameraId(id)}
+              onToggleMirror={handleToggleMirror}
               onRemoveCamera={handleRemoveCamera}
               onOpenAddCamera={() => setIsAddCameraOpen(true)}
               onAddDemoCamera={handleAddDemoCamera}

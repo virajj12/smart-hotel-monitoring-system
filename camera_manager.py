@@ -46,6 +46,7 @@ class CameraStream:
         on_violation: Callable,
         source_type: str = "rtsp",
         device: Optional[str] = None,
+        mirror: Optional[bool] = None,
     ):
         self.camera_id = camera_id
         self.name = name
@@ -55,6 +56,7 @@ class CameraStream:
         self.on_violation = on_violation
         self.source_type = source_type
         self.device = device
+        self.mirror: bool = (source_type == "webcam") if mirror is None else bool(mirror)
 
         # State flags
         self.enabled: bool = False
@@ -316,6 +318,9 @@ class CameraStream:
                         continue
                     continue
 
+            if self.mirror:
+                frame = cv2.flip(frame, 1)
+
             t0 = time.time()
             try:
                 annotated = self._process_frame(frame)
@@ -407,6 +412,7 @@ class CameraStream:
             "location": self.location,
             "source_type": self.source_type,
             "enabled": self.enabled,
+            "mirror": self.mirror,
             "connected": self.connected,
             "fps": self.fps,
             "frame_count": self.frame_count,
@@ -448,6 +454,7 @@ class CameraManager:
         location: str,
         source_type: str = "rtsp",
         camera_id: Optional[str] = None,
+        mirror: Optional[bool] = None,
     ) -> CameraStream:
         """Create a new CameraStream, start it, and return it."""
         if camera_id is None:
@@ -462,6 +469,7 @@ class CameraManager:
             on_violation=self.on_violation,
             source_type=source_type,
             device=self.device,
+            mirror=mirror,
         )
         stream.start()
 
@@ -537,7 +545,7 @@ class CameraManager:
                 )
 
     @staticmethod
-    def test_connection(source: str, source_type: str) -> dict:
+    def test_connection(source: str, source_type: str, mirror: Optional[bool] = None) -> dict:
         """Test a camera connection. Returns {success, resolution, preview, error}."""
         result = {"success": False, "resolution": None, "preview": None, "error": None}
         try:
@@ -579,6 +587,10 @@ class CameraManager:
                 result["error"] = "Connected to host, but failed to retrieve frame stream."
                 cap.release()
                 return result
+
+            should_mirror = (source_type == "webcam") if mirror is None else bool(mirror)
+            if should_mirror:
+                frame = cv2.flip(frame, 1)
 
             h, w = frame.shape[:2]
             result["resolution"] = f"{w}x{h}"

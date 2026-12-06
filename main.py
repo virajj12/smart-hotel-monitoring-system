@@ -393,6 +393,7 @@ def startup_event():
                 location="Kitchen - Cooking Station",
                 source_type=default_type,
                 enabled=1,
+                mirror=1 if default_type == "webcam" else 0,
             )
             saved_cameras = db.list_cameras()
             print(f"📹 Seeded default camera: Kitchen Main Camera ({default_source})")
@@ -402,12 +403,15 @@ def startup_event():
     for cam in saved_cameras:
         if cam.get("enabled", 1):
             try:
+                cam_type = cam.get("source_type", "rtsp")
+                cam_mirror = bool(cam.get("mirror", 1 if cam_type == "webcam" else 0))
                 camera_manager.add_camera(
                     name=cam["name"],
                     source=cam["source"],
                     location=cam.get("location", ""),
-                    source_type=cam.get("source_type", "rtsp"),
+                    source_type=cam_type,
                     camera_id=cam["id"],
+                    mirror=cam_mirror,
                 )
                 print(f"📹 Started camera: {cam['name']} ({cam['id']})")
             except Exception as e:
@@ -485,6 +489,7 @@ def get_cameras():
             "location": c.get("location", ""),
             "source_type": c.get("source_type", "rtsp"),
             "enabled": bool(c.get("enabled", 1)),
+            "mirror": live_stream.mirror if live_stream else bool(c.get("mirror", 0)),
             "status": "online" if is_online else "offline",
             "connected": is_online,
             "fps": fps,
@@ -527,6 +532,7 @@ async def add_camera(payload: Dict[str, Any] = Body(...)):
 
     username = str(payload.get("username", ""))
     password = str(payload.get("password", ""))
+    mirror = (source_type == "webcam") if payload.get("mirror") is None else bool(payload.get("mirror"))
     cam_id = f"cam_{uuid.uuid4().hex[:8]}"
 
     # Save to database
@@ -539,6 +545,7 @@ async def add_camera(payload: Dict[str, Any] = Body(...)):
         enabled=1,
         username=username,
         password=password,
+        mirror=int(mirror),
     )
 
     # Start stream in CameraManager
@@ -548,6 +555,7 @@ async def add_camera(payload: Dict[str, Any] = Body(...)):
         location=location,
         source_type=source_type,
         camera_id=cam_id,
+        mirror=mirror,
     )
     try:
         _apply_saved_settings()
@@ -561,6 +569,7 @@ async def add_camera(payload: Dict[str, Any] = Body(...)):
         "location": location,
         "source_type": source_type,
         "enabled": True,
+        "mirror": mirror,
         "status": "online" if (stream and stream.connected) else "offline",
         "connected": bool(stream and stream.connected),
         "fps": stream.fps if stream else 0.0,
@@ -588,6 +597,7 @@ def get_camera(camera_id: str):
         "location": c.get("location", ""),
         "source_type": c.get("source_type", "rtsp"),
         "enabled": bool(c.get("enabled", 1)),
+        "mirror": live_stream.mirror if live_stream else bool(c.get("mirror", 0)),
         "status": "online" if is_online else "offline",
         "connected": is_online,
         "fps": live_stream.fps if live_stream else 0.0,
@@ -620,7 +630,12 @@ async def update_camera(camera_id: str, payload: Dict[str, Any] = Body(...)):
                 location=updated.get("location", ""),
                 source_type=updated.get("source_type", "rtsp"),
                 camera_id=camera_id,
+                mirror=bool(updated.get("mirror", 0)),
             )
+    elif "mirror" in payload and payload["mirror"] is not None:
+        live_stream = camera_manager.get_camera(camera_id)
+        if live_stream:
+            live_stream.mirror = bool(updated.get("mirror", 0))
 
     return JSONResponse(content={"status": "updated", "camera": sanitize_camera_dict(updated)})
 
@@ -653,6 +668,7 @@ def toggle_camera(camera_id: str):
             location=c.get("location", ""),
             source_type=c.get("source_type", "rtsp"),
             camera_id=camera_id,
+            mirror=bool(c.get("mirror", 0)),
         )
     else:
         camera_manager.remove_camera(camera_id)
@@ -686,7 +702,7 @@ async def test_camera_connection(payload: Dict[str, Any] = Body(...)):
             "preview": None,
         })
 
-    result = CameraManager.test_connection(source, source_type)
+    result = CameraManager.test_connection(source, source_type, mirror=payload.get("mirror"))
     return JSONResponse(content=result)
 
 

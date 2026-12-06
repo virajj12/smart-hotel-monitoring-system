@@ -28,11 +28,12 @@ export const api = {
   // Cameras
   getCameras: () => fetchJson('/cameras'),
   addCamera: (data) => fetchJson('/cameras', { method: 'POST', body: JSON.stringify(data) }),
+  updateCamera: (id, data) => fetchJson(`/cameras/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteCamera: (id) => fetchJson(`/cameras/${id}`, { method: 'DELETE' }),
-  testCamera: (source, sourceType) =>
+  testCamera: (source, sourceType, mirror) =>
     fetchJson('/cameras/test', {
       method: 'POST',
-      body: JSON.stringify({ source, source_type: sourceType }),
+      body: JSON.stringify({ source, source_type: sourceType, mirror }),
     }),
 
   // Telemetry & Logs

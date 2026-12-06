@@ -55,6 +55,7 @@ class Database:
                 location TEXT DEFAULT '',
                 source_type TEXT DEFAULT 'rtsp' CHECK(source_type IN ('rtsp', 'http', 'webcam', 'file')),
                 enabled INTEGER DEFAULT 1,
+                mirror INTEGER DEFAULT 0,
                 created_at TEXT DEFAULT (datetime('now')),
                 username TEXT DEFAULT '',
                 password TEXT DEFAULT ''
@@ -83,6 +84,12 @@ class Database:
         # Migration for existing databases created before the central sync ledger.
         self._ensure_column(conn, "violations", "synced_to_central", "INTEGER DEFAULT 0")
         self._ensure_column(conn, "violations", "synced_at", "TIMESTAMP")
+
+        # One-time migration: un-mirror existing laptop/USB webcams by default.
+        cam_cols = {row[1] for row in conn.execute("PRAGMA table_info(cameras)").fetchall()}
+        if "mirror" not in cam_cols:
+            conn.execute("ALTER TABLE cameras ADD COLUMN mirror INTEGER DEFAULT 0")
+            conn.execute("UPDATE cameras SET mirror = 1 WHERE source_type = 'webcam'")
         conn.commit()
 
     @staticmethod
@@ -104,14 +111,19 @@ class Database:
         enabled: int = 1,
         username: str = "",
         password: str = "",
+        mirror: int | None = None,
     ) -> dict:
         """Add a new camera to the database."""
+        if mirror is None:
+            mirror_val = 1 if source_type == "webcam" else 0
+        else:
+            mirror_val = int(bool(mirror))
         conn = self._get_conn()
         created_at = datetime.now().isoformat()
         conn.execute(
-            """INSERT INTO cameras (id, name, source, location, source_type, enabled, created_at, username, password)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (camera_id, name, source, location, source_type, enabled, created_at, username, password),
+            """INSERT INTO cameras (id, name, source, location, source_type, enabled, mirror, created_at, username, password)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (camera_id, name, source, location, source_type, enabled, mirror_val, created_at, username, password),
         )
         conn.commit()
         return self.get_camera(camera_id)
@@ -132,8 +144,11 @@ class Database:
 
     def update_camera(self, camera_id: str, **kwargs) -> dict | None:
         """Update camera fields. Only updates provided keyword arguments."""
-        allowed = {"name", "source", "location", "source_type", "enabled", "username", "password"}
-        updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
+        allowed = {"name", "source", "location", "source_type", "enabled", "mirror", "username", "password"}
+        updates = {}
+        for k, v in kwargs.items():
+            if k in allowed and v is not None:
+                updates[k] = int(bool(v)) if k in {"enabled", "mirror"} else v
         if not updates:
             return self.get_camera(camera_id)
 
