@@ -51,7 +51,7 @@ mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
 
 from database import Database, mask_url_credentials, sanitize_camera_dict
-from camera_manager import CameraManager, VIOLATIONS, PESTS
+from camera_manager import CameraManager, VIOLATIONS, PESTS, fp16_yolo_kwarg
 from utils.alert_dispatcher import NotificationHub
 
 app = FastAPI(title="Smart Hotel Monitoring System")
@@ -266,7 +266,7 @@ def _select_edge_model() -> tuple[YOLO, str, str, dict]:
         if not _is_export_fresh(ov_dir, pt_file) and os.path.isfile(pt_file):
             try:
                 print("⚙️ Exporting fresh OpenVINO model from best.pt for OpenVINO acceleration...")
-                YOLO(pt_file).export(format="openvino", half=True, dynamic=False, imgsz=640)
+                YOLO(pt_file).export(format="openvino", dynamic=False, imgsz=640, **fp16_yolo_kwarg())
             except Exception as exc:
                 print(f"⚠️ OpenVINO auto-export skipped ({exc}); using best.pt.")
 
@@ -290,7 +290,7 @@ def _select_edge_model() -> tuple[YOLO, str, str, dict]:
             loaded = YOLO(path_str, task="detect") if is_exported else YOLO(path_str)
             infer_kw = {"device": target_dev, "imgsz": 640, "verbose": False}
             if use_half:
-                infer_kw["half"] = True
+                infer_kw.update(fp16_yolo_kwarg())
             loaded(dummy_frame, **infer_kw)
             t_w = time.perf_counter()
             loaded(dummy_frame, **infer_kw)

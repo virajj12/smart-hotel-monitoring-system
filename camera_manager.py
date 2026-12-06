@@ -22,6 +22,18 @@ def _mask_url_credentials(url: str) -> str:
         return ""
     return re.sub(r"://([^:@\s]+):([^@\s]+)@", r"://\1:***@", url)
 
+
+def fp16_yolo_kwarg() -> dict:
+    """Return the version-compatible Ultralytics FP16 keyword arg (`quantize=16` on 8.4+, `half=True` on <=8.3)."""
+    try:
+        from ultralytics.cfg import DEFAULT_CFG_DICT
+
+        if "quantize" in DEFAULT_CFG_DICT:
+            return {"quantize": 16}
+    except Exception:
+        pass
+    return {"half": True}
+
 # ── Constants ────────────────────────────────────────────────────────────
 VIOLATIONS = ["cockroach", "lizard", "rat", "no_apron", "no_gloves", "no_hairnet"]
 PESTS = ["cockroach", "lizard", "rat"]
@@ -222,13 +234,14 @@ class CameraStream:
             if self.device:
                 infer_kwargs["device"] = self.device
             if self.use_half:
-                infer_kwargs["half"] = True
+                infer_kwargs.update(fp16_yolo_kwarg())
             try:
                 results = self.model(frame, **infer_kwargs)
             except Exception as exc:
                 if self.use_half:
                     print(f"[Camera {self.camera_id}] FP16 half precision unsupported ({exc}); switching to FP32.")
                     self.use_half = False
+                    infer_kwargs.pop("quantize", None)
                     infer_kwargs.pop("half", None)
                     results = self.model(frame, **infer_kwargs)
                 elif self.device and self.device != "cpu":
